@@ -1,4 +1,4 @@
-import { useState, FormEvent } from 'react';
+import { useState, FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FaTruck, FaEye, FaEyeSlash, FaCheckCircle, FaUserPlus } from 'react-icons/fa';
 
@@ -7,6 +7,7 @@ interface FormData {
   firstName: string; lastName: string; middleName: string;
   address: string; phone: string; email: string; birthDate: string;
   referenceNo: string; // plate no for operator, license no for driver
+  operatorEmail: string; licenseExpiry: string;
   password: string; confirmPassword: string; agree: boolean;
 }
 
@@ -16,12 +17,37 @@ const BARANGAYS = [
   'Dao','Estrella','Inaclagan','Ipo','Leuteboro',
 ];
 
+interface FieldProps {
+  label: string;
+  id: string;
+  type?: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+  placeholder?: string;
+  children?: ReactNode;
+}
+
+const Field = ({ label, id, type = 'text', value, onChange, error, placeholder, children }: FieldProps) => (
+  <div>
+    <label htmlFor={id} className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">{label}</label>
+    <div className="relative">
+      <input id={id} type={type} value={value} onChange={e => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={`input-field ${error ? 'border-red-400 ring-1 ring-red-300' : ''}`} />
+      {children}
+    </div>
+    {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
+  </div>
+);
+
 const Register = () => {
   const navigate = useNavigate();
   const [form, setForm] = useState<FormData>({
     role: 'operator', firstName: '', lastName: '', middleName: '',
     address: '', phone: '', email: '', birthDate: '',
-    referenceNo: '', password: '', confirmPassword: '', agree: false,
+    referenceNo: '', operatorEmail: '', licenseExpiry: '',
+    password: '', confirmPassword: '', agree: false,
   });
   const [errors, setErrors]     = useState<Record<string, string>>({});
   const [showPass, setShowPass] = useState(false);
@@ -42,6 +68,8 @@ const Register = () => {
     if (!form.email.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)) e.email = 'Invalid email';
     if (!form.birthDate)          e.birthDate   = 'Required';
     if (!form.referenceNo.trim()) e.referenceNo = form.role === 'operator' ? 'Plate number required' : 'License number required';
+    if (form.role === 'driver' && !form.operatorEmail.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)) e.operatorEmail = 'Enter your linked operator’s registered email';
+    if (form.role === 'driver' && !form.licenseExpiry) e.licenseExpiry = 'License expiry date is required';
     if (form.password.length < 8) e.password    = 'Min 8 characters';
     if (form.password !== form.confirmPassword) e.confirmPassword = 'Passwords do not match';
     if (!form.agree)              e.agree       = 'You must accept the terms';
@@ -66,6 +94,9 @@ const Register = () => {
           phone: form.phone,
           email: form.email,
           birthDate: form.birthDate,
+          referenceNo: form.referenceNo,
+          operatorEmail: form.operatorEmail,
+          licenseExpiry: form.licenseExpiry,
           password: form.password,
         }),
       });
@@ -110,22 +141,6 @@ const Register = () => {
       </div>
     );
   }
-
-  const Field = ({ label, id, type = 'text', value, onChange, error, placeholder, children }: {
-    label: string; id: string; type?: string; value: string;
-    onChange: (v: string) => void; error?: string; placeholder?: string; children?: React.ReactNode;
-  }) => (
-    <div>
-      <label htmlFor={id} className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">{label}</label>
-      <div className="relative">
-        <input id={id} type={type} value={value} onChange={e => onChange(e.target.value)}
-          placeholder={placeholder}
-          className={`input-field ${error ? 'border-red-400 ring-1 ring-red-300' : ''}`} />
-        {children}
-      </div>
-      {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
-    </div>
-  );
 
   return (
     <div className="min-h-screen bg-[#f4f6f9] flex flex-col">
@@ -203,6 +218,16 @@ const Register = () => {
                 id="referenceNo" value={form.referenceNo}
                 onChange={v => set('referenceNo', v)} error={errors.referenceNo}
                 placeholder={form.role === 'operator' ? 'TRY-XXXX' : 'N01-XX-XXXXXX'} />
+
+              {form.role === 'driver' && (
+                <>
+                  <Field label="Linked Operator Email" id="operatorEmail" type="email" value={form.operatorEmail}
+                    onChange={v => set('operatorEmail', v)} error={errors.operatorEmail}
+                    placeholder="operator@example.com" />
+                  <Field label="Driver License Expiry" id="licenseExpiry" type="date" value={form.licenseExpiry}
+                    onChange={v => set('licenseExpiry', v)} error={errors.licenseExpiry} />
+                </>
+              )}
 
               <Field label="Password" id="password" type={showPass ? 'text' : 'password'}
                 value={form.password} onChange={v => set('password', v)}

@@ -62,7 +62,7 @@ const Dashboard = () => {
 
   if (error) return (
     <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-6 text-sm">
-      ⚠ {error} — Make sure the API server is running (<code>npm run server</code>).
+      ⚠ {error}
     </div>
   );
 

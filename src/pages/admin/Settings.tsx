@@ -5,6 +5,24 @@ import { apiGetSettings, apiSaveSettings, apiGetFees, apiSaveFees, apiGetAuditLo
 
 type Tab = 'profile'|'security'|'system'|'sms'|'audit';
 
+interface LabelInputProps {
+  label: string;
+  value: string;
+  onChange?: (value: string) => void;
+  type?: string;
+  placeholder?: string;
+  disabled?: boolean;
+}
+
+const LabelInput = ({ label, value, onChange, type = 'text', placeholder = '', disabled = false }: LabelInputProps) => (
+  <div>
+    <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">{label}</label>
+    <input type={type} disabled={disabled} value={value} onChange={e => onChange?.(e.target.value)}
+      placeholder={placeholder}
+      className={`input-field text-sm py-2 ${disabled ? 'bg-gray-50 cursor-not-allowed text-gray-400' : ''}`} />
+  </div>
+);
+
 const Toggle = ({ on, onChange }: { on: boolean; onChange: () => void }) => (
   <button onClick={onChange}
     className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${on?'bg-[#1a2e4a]':'bg-gray-200'}`}>
@@ -132,17 +150,6 @@ const Settings = () => {
     { id:'sms'      as Tab, label:'SMS / API',   icon:<FaSms  size={13}/> },
     { id:'audit'    as Tab, label:'Audit Log',   icon:<FaHistory size={13}/> },
   ];
-
-  const LabelInput = ({ label, value, onChange, type='text', placeholder='', disabled=false }: {
-    label:string; value:string; onChange?:(v:string)=>void; type?:string; placeholder?:string; disabled?:boolean;
-  }) => (
-    <div>
-      <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">{label}</label>
-      <input type={type} disabled={disabled} value={value} onChange={e=>onChange?.(e.target.value)}
-        placeholder={placeholder}
-        className={`input-field text-sm py-2 ${disabled?'bg-gray-50 cursor-not-allowed text-gray-400':''}`}/>
-    </div>
-  );
 
   if (loading) return <div className="flex items-center justify-center h-64"><span className="inline-block w-8 h-8 border-4 border-[#1a2e4a] border-t-transparent rounded-full animate-spin"/></div>;
 

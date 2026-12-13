@@ -1,10 +1,12 @@
 import { useState, FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { FaTruck, FaEye, FaEyeSlash, FaInfoCircle, FaLock, FaEnvelope } from 'react-icons/fa';
-import { useAuth } from '../context/AuthContext';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { FaTruck, FaEye, FaEyeSlash, FaLock, FaEnvelope } from 'react-icons/fa';
+import { getRoleHomePath, useAuth } from '../context/AuthContext';
+import { getServicePath, type ServiceKey } from '../utils/serviceLinks';
 
 const Login = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useAuth();
   const [email, setEmail]       = useState('');
   const [password, setPassword] = useState('');
@@ -20,7 +22,13 @@ const Login = () => {
     setLoading(true);
     const result = await login(email, password);
     setLoading(false);
-    if (result.success) navigate('/admin/dashboard');
+    if (result.success) {
+      const currentUser = JSON.parse(localStorage.getItem('triportal_user') || 'null');
+      if (currentUser?.role) {
+        const requestedService = (location.state as { service?: ServiceKey } | null)?.service;
+        navigate(requestedService ? getServicePath(currentUser.role, requestedService) : getRoleHomePath(currentUser.role));
+      }
+    }
     else setError(result.message);
   };
 
@@ -46,21 +54,11 @@ const Login = () => {
               <FaLock className="text-[#c9a84c] text-xl" />
             </div>
             <h1 className="text-white font-bold text-xl">Secure Login</h1>
-            <p className="text-gray-400 text-sm mt-1">BPLD Administrator Access</p>
+            <p className="text-gray-400 text-sm mt-1">Administrator, operator, or driver sign-in</p>
           </div>
 
           {/* Card body */}
           <div className="bg-white rounded-b-xl shadow-xl px-8 py-8 border border-gray-200 border-t-0">
-            {/* Demo credentials */}
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mb-5 flex gap-2">
-              <FaInfoCircle className="text-blue-500 flex-shrink-0 mt-0.5" size={13} />
-              <div className="text-xs text-blue-700">
-                <p className="font-semibold mb-0.5">Demo Admin Credentials</p>
-                <p>Email: <span className="font-mono">admin@admin.com</span></p>
-                <p>Password: <span className="font-mono">adminpermit</span></p>
-              </div>
-            </div>
-
             {error && (
               <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-4 py-3 mb-5 flex items-start gap-2">
                 <span className="mt-0.5 flex-shrink-0">⚠</span><span>{error}</span>
@@ -73,7 +71,7 @@ const Login = () => {
                 <div className="relative">
                   <FaEnvelope className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={13} />
                   <input type="email" value={email} onChange={e => setEmail(e.target.value)}
-                    className="input-field pl-9" placeholder="admin@admin.com" autoComplete="email" />
+                    className="input-field pl-9" placeholder="you@example.com" autoComplete="email" />
                 </div>
               </div>
               <div>
@@ -111,7 +109,7 @@ const Login = () => {
             </p>
           </div>
           <p className="text-center text-xs text-gray-400 mt-5">
-            © 2026 Triportal — Naujan MBPLD. For authorized personnel only.
+            © 2026 Triportal — Naujan MBPLD.
           </p>
         </div>
       </div>

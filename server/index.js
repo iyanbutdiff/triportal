@@ -1,6 +1,8 @@
 import express from 'express';
 import cors    from 'cors';
 import dotenv  from 'dotenv';
+import { randomBytes } from 'crypto';
+import { pathToFileURL } from 'url';
 import pool    from './db.js';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -10,28 +12,34 @@ dotenv.config();
 const app  = express();
 const PORT = process.env.API_PORT || 4000;
 
-app.use(cors());
+app.use(cors({
+  origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map(origin => origin.trim()) : true,
+}));
 app.use(express.json());
 
+app.get('/api/health', async (req, res) => {
+  try {
+    await q('SELECT 1 AS database_ok');
+    res.json({ ok: true, database: 'supabase-postgresql' });
+  } catch (error) {
+    res.status(503).json({
+      ok: false,
+      database: 'supabase-postgresql',
+      error: error instanceof Error ? error.message : 'Database unavailable',
+    });
+  }
+});
+
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-production';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:4000/api/auth/google/callback';
+const GOOGLE_FRONTEND_CALLBACK_URI = process.env.GOOGLE_FRONTEND_CALLBACK_URI || 'http://localhost:5173/auth/google/callback';
+const googleOauthStates = new Map();
 
-app.use('/api', (req, res, next) => {
-  if (req.path === '/auth/login' || req.path === '/auth/register') return next();
-  return requireAuth(req, res, next);
-});
-
-app.use(['/api/operators', '/api/drivers', '/api/tricycles', '/api/permits'],
-  (req, res, next) => req.method === 'GET' ? next() : requireAdmin(req, res, next));
-
-app.use('/api/sms', (req, res, next) => req.method === 'GET' ? next() : requireAdmin(req, res, next));
-
-app.use('/api/payments', (req, res, next) => {
-  if (req.method === 'GET' || req.method === 'POST') return next();
-  return requireAdmin(req, res, next);
-});
-
-app.use(['/api/stats', '/api/reports', '/api/settings', '/api/fee-schedule', '/api/audit-logs'],
-  requireAdmin);
+const redirectGoogleError = (res, message) => {
+  res.redirect(`${GOOGLE_FRONTEND_CALLBACK_URI}?error=${encodeURIComponent(message)}`);
+};
 
 const audit = async (req, action, entityType = null, entityId = null, description = null) => {
   try {
@@ -65,6 +73,35 @@ const requireAdmin = (req, res, next) => {
   next();
 };
 
+app.use('/api', (req, res, next) => {
+  if ([
+    '/auth/login',
+    '/auth/register',
+    '/auth/google',
+    '/auth/google/callback',
+    '/auth/google/session',
+  ].includes(req.path)) return next();
+  return requireAuth(req, res, next);
+});
+
+app.use(['/api/operators', '/api/drivers', '/api/permits'],
+  (req, res, next) => req.method === 'GET' ? next() : requireAdmin(req, res, next));
+
+app.use('/api/tricycles', (req, res, next) => {
+  if (req.method === 'GET' || (req.method === 'POST' && req.user?.role === 'operator')) return next();
+  return requireAdmin(req, res, next);
+});
+
+app.use('/api/sms', (req, res, next) => req.method === 'GET' ? next() : requireAdmin(req, res, next));
+
+app.use('/api/payments', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'POST') return next();
+  return requireAdmin(req, res, next);
+});
+
+app.use(['/api/stats', '/api/reports', '/api/settings', '/api/fee-schedule', '/api/audit-logs'],
+  requireAdmin);
+
 const sendSmsProvider = async (phone, message) => {
   if (!process.env.SMS_API_URL || !process.env.SMS_API_KEY) {
     return { status: 'sent', provider: 'mock', errorMsg: null };
@@ -89,18 +126,50 @@ const sendSmsProvider = async (phone, message) => {
 // ── helpers ────────────────────────────────────────────────
 const q = (sql, params) => pool.query(sql, params);
 
+const getAccountOperatorId = async (user) => {
+  if (user.operator_id) return Number(user.operator_id);
+  if (user.role === 'driver' && user.driver_id) {
+    const [rows] = await q('SELECT operator_id FROM drivers WHERE id=?', [user.driver_id]);
+    return rows[0] ? Number(rows[0].operator_id) : null;
+  }
+  if (user.role === 'operator') {
+    const [rows] = await q('SELECT id FROM operators WHERE lower(email)=lower(?)', [user.email]);
+    return rows[0] ? Number(rows[0].id) : null;
+  }
+  return null;
+};
+
+const denyAccess = async (req, res, entityType, entityId, description) => {
+  await audit(req, 'ACCESS_DENIED', entityType, entityId, description);
+  return res.status(403).json({ error: 'You do not have permission to access this record' });
+};
+
 // ============================================================
 // OPERATORS
 // ============================================================
 app.get('/api/operators', async (req, res) => {
   try {
-    const [rows] = await q('SELECT * FROM operators ORDER BY last_name ASC');
+    let rows;
+    if (['admin','staff'].includes(req.user.role)) {
+      [rows] = await q('SELECT * FROM operators ORDER BY last_name ASC');
+    } else {
+      const operatorId = await getAccountOperatorId(req.user);
+      [rows] = operatorId
+        ? await q('SELECT * FROM operators WHERE id=?', [operatorId])
+        : [[]];
+    }
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/operators/:id', async (req, res) => {
   try {
+    if (!['admin','staff'].includes(req.user.role)) {
+      const operatorId = await getAccountOperatorId(req.user);
+      if (!operatorId || operatorId !== Number(req.params.id)) {
+        return denyAccess(req, res, 'operator', req.params.id, 'Attempted to access another operator profile');
+      }
+    }
     const [rows] = await q('SELECT * FROM operators WHERE id = ?', [req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     res.json(rows[0]);
@@ -145,11 +214,26 @@ app.patch('/api/operators/:id/status', async (req, res) => {
 // ============================================================
 app.get('/api/drivers', async (req, res) => {
   try {
+    let scope = '';
+    const params = [];
+    if (req.user.role === 'operator') {
+      const operatorId = await getAccountOperatorId(req.user);
+      if (!operatorId) return res.json([]);
+      scope = 'WHERE d.operator_id=?';
+      params.push(operatorId);
+    } else if (req.user.role === 'driver') {
+      scope = 'WHERE d.id=?';
+      params.push(req.user.driver_id || 0);
+    } else if (!['admin','staff'].includes(req.user.role)) {
+      return denyAccess(req, res, 'driver', null, 'Attempted to list driver records');
+    }
     const [rows] = await q(
       `SELECT d.*, CONCAT(o.first_name,' ',o.last_name) AS operator_name
        FROM drivers d
        LEFT JOIN operators o ON o.id = d.operator_id
-       ORDER BY d.last_name ASC`
+       ${scope}
+       ORDER BY d.last_name ASC`,
+      params
     );
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -157,8 +241,19 @@ app.get('/api/drivers', async (req, res) => {
 
 app.get('/api/drivers/:id', async (req, res) => {
   try {
+    if (req.user.role === 'driver' && Number(req.user.driver_id) !== Number(req.params.id)) {
+      return denyAccess(req, res, 'driver', req.params.id, 'Attempted to access another driver profile');
+    }
     const [rows] = await q('SELECT * FROM drivers WHERE id = ?', [req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    if (req.user.role === 'operator') {
+      const operatorId = await getAccountOperatorId(req.user);
+      if (!operatorId || operatorId !== Number(rows[0].operator_id)) {
+        return denyAccess(req, res, 'driver', req.params.id, 'Attempted to access a driver outside own operator account');
+      }
+    } else if (!['admin','staff','driver'].includes(req.user.role)) {
+      return denyAccess(req, res, 'driver', req.params.id, 'Attempted to access driver record');
+    }
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -201,9 +296,53 @@ app.patch('/api/drivers/:id/status', async (req, res) => {
 // ============================================================
 app.get('/api/tricycles', async (req, res) => {
   try {
-    const [rows] = await q('SELECT * FROM tricycles ORDER BY plate_no ASC');
+    let scope = '';
+    const params = [];
+    if (!['admin','staff'].includes(req.user.role)) {
+      const operatorId = await getAccountOperatorId(req.user);
+      if (!operatorId) return res.json([]);
+      scope = 'WHERE operator_id=?';
+      params.push(operatorId);
+    }
+    const [rows] = await q(`SELECT * FROM tricycles ${scope} ORDER BY plate_no ASC`, params);
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tricycles', async (req, res) => {
+  try {
+    const { plate_no, body_no, make, model, year } = req.body;
+    if (![plate_no, body_no, make, model].every(value => typeof value === 'string' && value.trim())) {
+      return res.status(400).json({ error: 'Plate number, body number, make, and model are required' });
+    }
+
+    const vehicleYear = Number(year);
+    if (!Number.isInteger(vehicleYear) || vehicleYear < 1900 || vehicleYear > new Date().getFullYear() + 1) {
+      return res.status(400).json({ error: 'Enter a valid tricycle model year' });
+    }
+
+    const operatorId = ['admin','staff'].includes(req.user.role)
+      ? Number(req.body.operator_id)
+      : await getAccountOperatorId(req.user);
+    if (!Number.isSafeInteger(operatorId) || operatorId <= 0) {
+      return res.status(400).json({ error: 'Select a valid operator for this tricycle' });
+    }
+    const [operators] = await q('SELECT id FROM operators WHERE id=?', [operatorId]);
+    if (!operators.length) return res.status(400).json({ error: 'The selected operator does not exist' });
+
+    const [result] = await q(
+      `INSERT INTO tricycles (plate_no,body_no,make,model,year,operator_id,status)
+       VALUES (?,?,?,?,?,?, 'active') RETURNING *`,
+      [plate_no.trim().toUpperCase(), body_no.trim(), make.trim(), model.trim(), vehicleYear, operatorId]
+    );
+    const tricycle = result.rows[0];
+    await audit(req, 'TRICYCLE_CREATED', 'tricycle', tricycle.id, `Tricycle ${tricycle.plate_no} registered`);
+    res.status(201).json(tricycle);
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'A tricycle with this plate number already exists' });
+    console.error('Tricycle creation failed:', error);
+    res.status(500).json({ error: 'Could not create tricycle' });
+  }
 });
 
 // ============================================================
@@ -213,9 +352,11 @@ app.get('/api/permits', async (req, res) => {
   try {
     let scopeSql = '';
     const params = [];
-    if (req.user.role === 'operator' && req.user.operator_id) {
+    if (['operator','driver'].includes(req.user.role)) {
+      const operatorId = await getAccountOperatorId(req.user);
+      if (!operatorId) return res.json([]);
       scopeSql = 'WHERE p.operator_id = ?';
-      params.push(req.user.operator_id);
+      params.push(operatorId);
     } else if (req.user.role === 'driver' && req.user.driver_id) {
       scopeSql = 'WHERE p.operator_id = (SELECT operator_id FROM drivers WHERE id = ?)';
       params.push(req.user.driver_id);
@@ -242,8 +383,21 @@ app.get('/api/permits', async (req, res) => {
 
 app.get('/api/permits/:id', async (req, res) => {
   try {
-    const [rows] = await q('SELECT * FROM permits WHERE id = ?', [req.params.id]);
-    if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    let sql = 'SELECT * FROM permits WHERE id = ?';
+    const params = [req.params.id];
+    if (['operator','driver'].includes(req.user.role)) {
+      const operatorId = await getAccountOperatorId(req.user);
+      if (!operatorId) return denyAccess(req, res, 'permit', req.params.id, 'Account has no linked operator');
+      sql += ' AND operator_id = ?';
+      params.push(operatorId);
+    }
+    const [rows] = await q(sql, params);
+    if (!rows.length) {
+      if (['operator','driver'].includes(req.user.role)) {
+        await audit(req, 'ACCESS_DENIED', 'permit', req.params.id, 'Attempted to access a permit outside own linked records');
+      }
+      return res.status(404).json({ error: 'Not found' });
+    }
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -251,6 +405,10 @@ app.get('/api/permits/:id', async (req, res) => {
 app.post('/api/permits', async (req, res) => {
   try {
     const { permit_no, operator_id, tricycle_id, type, issued_date, expiry_date, status, fee, payment_status } = req.body;
+    const [tricycles] = await q('SELECT operator_id FROM tricycles WHERE id=?', [tricycle_id]);
+    if (!tricycles.length || Number(tricycles[0].operator_id) !== Number(operator_id)) {
+      return res.status(400).json({ error: 'Select a tricycle registered to the selected operator' });
+    }
     const [result] = await q(
       `INSERT INTO permits (permit_no,operator_id,tricycle_id,type,issued_date,expiry_date,status,fee,payment_status)
        VALUES (?,?,?,?,?,?,?,?,?)`,
@@ -264,6 +422,10 @@ app.post('/api/permits', async (req, res) => {
 app.put('/api/permits/:id', async (req, res) => {
   try {
     const { operator_id, tricycle_id, type, issued_date, expiry_date, status, fee, payment_status } = req.body;
+    const [tricycles] = await q('SELECT operator_id FROM tricycles WHERE id=?', [tricycle_id]);
+    if (!tricycles.length || Number(tricycles[0].operator_id) !== Number(operator_id)) {
+      return res.status(400).json({ error: 'Select a tricycle registered to the selected operator' });
+    }
     await q(
       `UPDATE permits SET operator_id=?,tricycle_id=?,type=?,issued_date=?,expiry_date=?,status=?,fee=?,payment_status=? WHERE id=?`,
       [operator_id, tricycle_id, type, issued_date, expiry_date, status, fee, payment_status, req.params.id]
@@ -283,42 +445,32 @@ app.delete('/api/permits/:id', async (req, res) => {
 // Renew a permit (+1 year)
 app.post('/api/permits/:id/renew', async (req, res) => {
   try {
-    const [conn] = await pool.getConnection();
-    await conn.beginTransaction();
-    try {
-      await conn.query(
-        `UPDATE permits
-         SET expiry_date = DATE_ADD(expiry_date, INTERVAL 1 YEAR),
-             type        = 'renewal',
-             status      = 'active',
-             payment_status = 'unpaid',
-             updated_at  = NOW()
-         WHERE id = ?`,
-        [req.params.id]
-      );
-      await conn.query(
-        `INSERT INTO audit_logs (user_id,user_email, action, entity_type, entity_id, description)
-         VALUES (?,?, 'PERMIT_RENEWED','permit',?,'Permit renewed via portal')`,
-        [req.user.id, req.user.email, req.params.id]
-      );
-      await conn.commit();
-      conn.release();
-      const [rows] = await q('SELECT * FROM permits WHERE id = ?', [req.params.id]);
-      res.json(rows[0]);
-    } catch (err) {
-      await conn.rollback();
-      conn.release();
-      throw err;
-    }
+    await q(
+      `UPDATE permits
+       SET expiry_date = expiry_date + INTERVAL '1 year',
+           type = 'renewal',
+           status = 'active',
+           payment_status = 'unpaid',
+           updated_at = NOW()
+       WHERE id = ?`,
+      [req.params.id]
+    );
+    await q(
+      `INSERT INTO audit_logs (user_id,user_email, action, entity_type, entity_id, description)
+       VALUES (?, ?, 'PERMIT_RENEWED','permit',?, 'Permit renewed via portal')`,
+      [req.user.id, req.user.email, req.params.id]
+    );
+    const [rows] = await q('SELECT * FROM permits WHERE id = ?', [req.params.id]);
+    res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // Refresh permit statuses based on today's date
 app.post('/api/permits/refresh-statuses', async (req, res) => {
   try {
-    await q(`UPDATE permits SET status='expired' WHERE expiry_date < CURDATE() AND status NOT IN ('expired','pending')`);
-    await q(`UPDATE permits SET status='expiring_soon' WHERE expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 30 DAY) AND status NOT IN ('expired','pending','expiring_soon')`);
-    await q(`UPDATE permits SET status='active' WHERE expiry_date > DATE_ADD(CURDATE(),INTERVAL 30 DAY) AND status NOT IN ('active','pending')`);
+    await q(`UPDATE permits SET status='expired' WHERE expiry_date < CURRENT_DATE AND status NOT IN ('expired','pending')`);
+    await q(`UPDATE permits SET status='expiring_soon' WHERE expiry_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days' AND status NOT IN ('expired','pending','expiring_soon')`);
+    await q(`UPDATE permits SET status='active' WHERE expiry_date > CURRENT_DATE + INTERVAL '30 days' AND status NOT IN ('active','pending')`);
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -328,6 +480,9 @@ app.post('/api/permits/refresh-statuses', async (req, res) => {
 // ============================================================
 app.get('/api/payments', async (req, res) => {
   try {
+    if (req.user.role === 'driver') {
+      return denyAccess(req, res, 'payment', null, 'Driver attempted to access operator payment history');
+    }
     let scopeSql = '';
     const params = [];
     if (req.user.role === 'operator' && req.user.operator_id) {
@@ -354,21 +509,33 @@ app.get('/api/payments', async (req, res) => {
 app.post('/api/payments', async (req, res) => {
   try {
     const { permit_id, operator_id, amount, method, ewallet_ref, bank_ref, status, payment_date, remarks } = req.body;
-    if (req.user.role === 'operator' && Number(operator_id) !== Number(req.user.operator_id)) {
-      await audit(req, 'ACCESS_DENIED', 'payment', permit_id, 'Attempted to pay for another operator');
-      return res.status(403).json({ error: 'You can only initiate payments for your own permits' });
+    if (req.user.role === 'driver') {
+      return denyAccess(req, res, 'payment', permit_id, 'Driver attempted to initiate an operator payment');
     }
+    const accountOperatorId = req.user.role === 'operator' ? await getAccountOperatorId(req.user) : Number(operator_id);
+    if (req.user.role === 'operator' && Number(operator_id) !== accountOperatorId) {
+      return denyAccess(req, res, 'payment', permit_id, 'Attempted to pay for another operator');
+    }
+    if (!accountOperatorId) return res.status(400).json({ error: 'An operator is required for this payment' });
+    const [ownedPermits] = await q('SELECT id,fee FROM permits WHERE id=? AND operator_id=?', [permit_id, accountOperatorId]);
+    if (!ownedPermits.length) {
+      return denyAccess(req, res, 'permit', permit_id, 'Attempted payment for a permit outside the operator account');
+    }
+    const paymentAmount = req.user.role === 'operator' ? Number(ownedPermits[0].fee) : Number(amount);
     const year = new Date().getFullYear();
     const [[{ cnt }]] = await q('SELECT COUNT(*) AS cnt FROM payments WHERE YEAR(created_at)=?', [year]);
     const refNo  = `PAY-${year}-${String(Number(cnt) + 1).padStart(3, '0')}`;
     const orNum  = method === 'cash' ? `OR-${year}-${String(Number(cnt) + 1).padStart(5, '0')}` : null;
+    const paymentStatus = req.user.role === 'operator' ? 'pending' : status || 'confirmed';
     const [result] = await q(
       `INSERT INTO payments (reference_no,or_number,permit_id,operator_id,amount,method,ewallet_ref,bank_ref,status,payment_date,remarks)
        VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      [refNo, orNum, permit_id, operator_id, amount, method, ewallet_ref || null, bank_ref || null, status || 'confirmed', payment_date || new Date().toISOString().split('T')[0], remarks || null]
+      [refNo, orNum, permit_id, accountOperatorId, paymentAmount, method, ewallet_ref || null, bank_ref || null, paymentStatus, payment_date || new Date().toISOString().split('T')[0], remarks || null]
     );
-    if ((status || 'confirmed') === 'confirmed') {
+    if (paymentStatus === 'confirmed') {
       await q('UPDATE permits SET payment_status=? WHERE id=?', ['paid', permit_id]);
+    } else if (paymentStatus === 'pending') {
+      await q('UPDATE permits SET payment_status=? WHERE id=?', ['pending', permit_id]);
     }
     const [rows] = await q('SELECT * FROM payments WHERE id = ?', [result.insertId]);
     res.status(201).json(rows[0]);
@@ -415,6 +582,9 @@ app.delete('/api/payments/:id', async (req, res) => {
 // ============================================================
 app.get('/api/sms', async (req, res) => {
   try {
+    if (req.user.role === 'driver') {
+      return denyAccess(req, res, 'sms', null, 'Driver attempted to access operator SMS history');
+    }
     let scopeSql = '';
     const params = [];
     if (req.user.role === 'operator' && req.user.operator_id) {
@@ -489,14 +659,14 @@ app.get('/api/stats', async (req, res) => {
 app.get('/api/reports/monthly-permits', async (req, res) => {
   try {
     const [rows] = await q(
-      `SELECT DATE_FORMAT(issued_date,'%b') AS month,
-              MONTH(issued_date) AS month_num,
-              YEAR(issued_date)  AS year,
+      `SELECT TO_CHAR(issued_date,'Mon') AS month,
+              EXTRACT(MONTH FROM issued_date) AS month_num,
+              EXTRACT(YEAR FROM issued_date) AS year,
               COUNT(*) AS count
        FROM permits
-       WHERE issued_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
-       GROUP BY YEAR(issued_date), MONTH(issued_date)
-       ORDER BY YEAR(issued_date) ASC, MONTH(issued_date) ASC`
+       WHERE issued_date >= CURRENT_DATE - INTERVAL '6 months'
+       GROUP BY EXTRACT(YEAR FROM issued_date), EXTRACT(MONTH FROM issued_date), TO_CHAR(issued_date,'Mon')
+       ORDER BY EXTRACT(YEAR FROM issued_date) ASC, EXTRACT(MONTH FROM issued_date) ASC`
     );
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -505,15 +675,15 @@ app.get('/api/reports/monthly-permits', async (req, res) => {
 app.get('/api/reports/monthly-revenue', async (req, res) => {
   try {
     const [rows] = await q(
-      `SELECT DATE_FORMAT(payment_date,'%b') AS month,
-              MONTH(payment_date) AS month_num,
-              YEAR(payment_date)  AS year,
+      `SELECT TO_CHAR(payment_date,'Mon') AS month,
+              EXTRACT(MONTH FROM payment_date) AS month_num,
+              EXTRACT(YEAR FROM payment_date) AS year,
               SUM(amount) AS revenue
        FROM payments
        WHERE status='confirmed'
-         AND payment_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
-       GROUP BY YEAR(payment_date), MONTH(payment_date)
-       ORDER BY YEAR(payment_date) ASC, MONTH(payment_date) ASC`
+         AND payment_date >= CURRENT_DATE - INTERVAL '6 months'
+       GROUP BY EXTRACT(YEAR FROM payment_date), EXTRACT(MONTH FROM payment_date), TO_CHAR(payment_date,'Mon')
+       ORDER BY EXTRACT(YEAR FROM payment_date) ASC, EXTRACT(MONTH FROM payment_date) ASC`
     );
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -534,7 +704,7 @@ app.get('/api/reports/barangay-breakdown', async (req, res) => {
   try {
     const [rows] = await q(
       `SELECT
-         SUBSTRING_INDEX(SUBSTRING_INDEX(o.address,'Brgy. ',-1),',',1) AS barangay,
+         SPLIT_PART(REPLACE(o.address,'Brgy. ',''), ',', 1) AS barangay,
          COUNT(DISTINCT o.id)                                           AS operators,
          COUNT(DISTINCT CASE WHEN p.status='active' THEN p.id END)     AS active_permits,
          COUNT(DISTINCT CASE WHEN p.status='expired' THEN p.id END)    AS expired_permits,
@@ -583,7 +753,7 @@ app.put('/api/settings', async (req, res) => {
     for (const [key, value] of entries) {
       await q(
         `INSERT INTO system_settings (setting_key, value) VALUES (?,?)
-         ON DUPLICATE KEY UPDATE value=VALUES(value)`,
+         ON CONFLICT (setting_key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()`,
         [key, value]
       );
     }
@@ -615,7 +785,7 @@ app.put('/api/fee-schedule', async (req, res) => {
     for (const [type, label, amount] of fees) {
       await q(
         `INSERT INTO fee_schedule (fee_type,label,amount,effective_dt) VALUES (?,?,?,?)
-         ON DUPLICATE KEY UPDATE amount=VALUES(amount)`,
+         ON CONFLICT (fee_type,effective_dt) DO UPDATE SET amount=EXCLUDED.amount`,
         [type, label, amount, today]
       );
     }
@@ -639,31 +809,118 @@ app.get('/api/audit-logs', async (req, res) => {
 // AUTH  (simple credential check — no JWT for prototype)
 // ============================================================
 app.post('/api/auth/register', async (req, res) => {
+  const client = await pool.connect();
   try {
-    const { role, firstName, lastName, middleName, address, phone, email, birthDate, password } = req.body;
+    const {
+      role, firstName, lastName, middleName, address, phone, email, birthDate, password,
+      referenceNo, licenseExpiry, operatorEmail,
+    } = req.body;
     if (!['operator','driver'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
-    if (!email || !password || password.length < 8) return res.status(400).json({ error: 'Valid email and an 8-character password are required' });
-    const passwordHash = await bcrypt.hash(password, 12);
-    let operatorId = null;
-    if (role === 'operator') {
-      const [[count]] = await q('SELECT COUNT(*) AS cnt FROM operators');
-      const operatorNo = `OP-${new Date().getFullYear()}-${String(Number(count.cnt)+1).padStart(3,'0')}`;
-      const [result] = await q(
-        `INSERT INTO operators (operator_no,first_name,last_name,middle_name,email,phone,address,birth_date,status,registered_at)
-         VALUES (?,?,?,?,?,?,?,?,?,CURDATE())`,
-        [operatorNo, firstName, lastName, middleName || null, email, phone, address, birthDate, 'active']
-      );
-      operatorId = result.insertId;
+    if (![firstName,lastName,address,phone,email,birthDate,password].every(value => typeof value === 'string' && value.trim())) {
+      return res.status(400).json({ error: 'Name, address, phone, email, birth date, and password are required' });
     }
-    const [result] = await q(
-      `INSERT INTO users (name,email,password_hash,role,operator_id,status) VALUES (?,?,?,?,?, 'active')`,
-      [`${firstName} ${lastName}`, email, passwordHash, role, operatorId]
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || !/^09\d{9}$/.test(phone)) {
+      return res.status(400).json({ error: 'Enter a valid email and PH mobile number, and use a password of at least 8 characters' });
+    }
+    if (!referenceNo || (role === 'driver' && (!licenseExpiry || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(operatorEmail || '')))) {
+      return res.status(400).json({ error: role === 'driver'
+        ? 'License number, expiry date, and linked operator email are required'
+        : 'Plate number is required' });
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    const passwordHash = await bcrypt.hash(password, 12);
+    await client.query('BEGIN');
+    let operatorId = null;
+    let driverId = null;
+    if (role === 'operator') {
+      if (!referenceNo || !birthDate) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Plate number and date of birth are required for operator registration' });
+      }
+      const { rows: existingOperators } = await client.query(
+        'SELECT id,first_name,last_name,phone,birth_date FROM operators WHERE lower(email)=lower($1) FOR UPDATE',
+        [normalizedEmail]
+      );
+      if (existingOperators.length) {
+        const existing = existingOperators[0];
+        const identityMatches =
+          existing.first_name.toLowerCase() === firstName.trim().toLowerCase() &&
+          existing.last_name.toLowerCase() === lastName.trim().toLowerCase() &&
+          existing.phone === phone &&
+          String(existing.birth_date).slice(0, 10) === birthDate;
+        if (!identityMatches) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'An operator profile already uses this email. Contact BPLD to link your account.' });
+        }
+        operatorId = existing.id;
+      } else {
+        const { rows: operatorRows } = await client.query('SELECT COUNT(*)::int AS cnt FROM operators');
+        const operatorNo = `OP-${new Date().getFullYear()}-${String(Number(operatorRows[0].cnt)+1).padStart(3,'0')}`;
+        const { rows: createdOperator } = await client.query(
+          `INSERT INTO operators (operator_no,first_name,last_name,middle_name,email,phone,address,birth_date,status,registered_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',CURRENT_DATE) RETURNING id`,
+          [operatorNo, firstName.trim(), lastName.trim(), middleName || null, normalizedEmail, phone, address, birthDate]
+        );
+        operatorId = createdOperator[0].id;
+      }
+    } else {
+      if (!referenceNo || !licenseExpiry || !operatorEmail) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'License number, license expiry, and linked operator email are required for driver registration' });
+      }
+      const { rows: operators } = await client.query(
+        `SELECT id FROM operators WHERE lower(email)=lower($1) AND status='active'`,
+        [operatorEmail.trim()]
+      );
+      if (!operators.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'No active operator found with that email. Ask your operator to register first.' });
+      }
+      operatorId = operators[0].id;
+      const { rows: existingDrivers } = await client.query(
+        'SELECT id,operator_id,first_name,last_name,phone,license_no,license_expiry FROM drivers WHERE lower(email)=lower($1) FOR UPDATE',
+        [normalizedEmail]
+      );
+      if (existingDrivers.length) {
+        const existing = existingDrivers[0];
+        const identityMatches =
+          Number(existing.operator_id) === Number(operatorId) &&
+          existing.first_name.toLowerCase() === firstName.trim().toLowerCase() &&
+          existing.last_name.toLowerCase() === lastName.trim().toLowerCase() &&
+          existing.phone === phone &&
+          existing.license_no === referenceNo &&
+          String(existing.license_expiry).slice(0, 10) === licenseExpiry;
+        if (!identityMatches) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'A driver profile already uses this email. Contact BPLD to link your account.' });
+        }
+        driverId = existing.id;
+      } else {
+        const { rows: driverCount } = await client.query('SELECT COUNT(*)::int AS cnt FROM drivers');
+        const driverNo = `DR-${new Date().getFullYear()}-${String(Number(driverCount[0].cnt)+1).padStart(3,'0')}`;
+        const { rows: createdDriver } = await client.query(
+          `INSERT INTO drivers (driver_no,first_name,last_name,middle_name,email,phone,address,license_no,license_expiry,operator_id,status,registered_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',CURRENT_DATE) RETURNING id`,
+          [driverNo, firstName.trim(), lastName.trim(), middleName || null, normalizedEmail, phone, address, referenceNo, licenseExpiry, operatorId]
+        );
+        driverId = createdDriver[0].id;
+      }
+    }
+    const { rows: createdUser } = await client.query(
+      `INSERT INTO users (name,email,password_hash,role,operator_id,driver_id,status)
+       VALUES ($1,$2,$3,$4,$5,$6,'active') RETURNING id`,
+      [`${firstName.trim()} ${lastName.trim()}`, normalizedEmail, passwordHash, role, role === 'operator' ? operatorId : null, driverId]
     );
-    await audit({ user: { id: result.insertId, email }, ip: req.ip }, 'REGISTRATION_SUBMITTED', role, result.insertId, 'Public portal registration submitted');
+    await client.query('COMMIT');
+    await audit({ user: { id: createdUser[0].id, email: normalizedEmail }, ip: req.ip }, 'REGISTRATION_SUBMITTED', role, createdUser[0].id, 'Public portal registration submitted');
     res.status(201).json({ success: true, message: 'Registration submitted successfully' });
   } catch (e) {
-    if (e.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Email or record already exists' });
-    res.status(500).json({ error: e.message });
+    await client.query('ROLLBACK').catch(() => {});
+    if (e.code === '23505') return res.status(409).json({ error: 'Email, license, or registration number already exists' });
+    console.error('Registration failed:', e);
+    res.status(500).json({ error: 'Registration could not be completed' });
+  } finally {
+    client.release();
   }
 });
 
@@ -672,7 +929,13 @@ app.post('/api/auth/login', async (req, res) => {
     const { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
     const [rows] = await q(
-      'SELECT id, name, email, password_hash, role, operator_id, driver_id FROM users WHERE email=? AND status=?',
+      `SELECT u.id,u.name,u.email,u.password_hash,u.role,
+              COALESCE(u.operator_id,o.id,d.operator_id) AS operator_id,
+              COALESCE(u.driver_id,d.id) AS driver_id
+       FROM users u
+       LEFT JOIN operators o ON lower(o.email)=lower(u.email)
+       LEFT JOIN drivers d ON d.id=COALESCE(u.driver_id,(SELECT dx.id FROM drivers dx WHERE lower(dx.email)=lower(u.email) LIMIT 1))
+       WHERE lower(u.email)=lower(?) AND u.status=?`,
       [email, 'active']
     );
     if (!rows.length) return res.status(401).json({ error: 'Invalid credentials' });
@@ -696,7 +959,134 @@ app.post('/api/auth/login', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ── start ──────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`TRIPORTAL API running on http://localhost:${PORT}`);
+app.get('/api/auth/google', (req, res) => {
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
+    return redirectGoogleError(res, 'Google sign-in is not configured.');
+  }
+
+  const state = randomBytes(32).toString('hex');
+  googleOauthStates.set(state, Date.now() + 10 * 60 * 1000);
+
+  const params = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: GOOGLE_REDIRECT_URI,
+    response_type: 'code',
+    scope: 'openid email profile',
+    state,
+    prompt: 'select_account',
+  });
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
 });
+
+app.get('/api/auth/google/callback', async (req, res) => {
+  try {
+    const state = String(req.query.state || '');
+    const expiresAt = googleOauthStates.get(state);
+    googleOauthStates.delete(state);
+
+    if (!expiresAt || expiresAt < Date.now()) {
+      return redirectGoogleError(res, 'Google sign-in request expired. Please try again.');
+    }
+    if (req.query.error) {
+      return redirectGoogleError(res, 'Google sign-in was cancelled or failed.');
+    }
+    if (!req.query.code) {
+      return redirectGoogleError(res, 'Google did not return an authorization code.');
+    }
+
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code: String(req.query.code),
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        redirect_uri: GOOGLE_REDIRECT_URI,
+        grant_type: 'authorization_code',
+      }),
+    });
+    const tokenBody = await tokenResponse.json();
+    if (!tokenResponse.ok || !tokenBody.id_token) {
+      return redirectGoogleError(res, 'Google sign-in could not be verified.');
+    }
+
+    const profileResponse = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(tokenBody.id_token)}`,
+    );
+    const profile = await profileResponse.json();
+    if (
+      !profileResponse.ok
+      || profile.aud !== GOOGLE_CLIENT_ID
+      || !['accounts.google.com', 'https://accounts.google.com'].includes(profile.iss)
+      || String(profile.email_verified).toLowerCase() !== 'true'
+      || !profile.email
+    ) {
+      return redirectGoogleError(res, 'Google account verification failed.');
+    }
+
+    const [rows] = await q(
+      `SELECT u.id,u.name,u.email,u.role,
+              COALESCE(u.operator_id,o.id,d.operator_id) AS operator_id,
+              COALESCE(u.driver_id,d.id) AS driver_id
+       FROM users u
+       LEFT JOIN operators o ON lower(o.email)=lower(u.email)
+       LEFT JOIN drivers d ON d.id=COALESCE(u.driver_id,(SELECT dx.id FROM drivers dx WHERE lower(dx.email)=lower(u.email) LIMIT 1))
+       WHERE lower(u.email)=lower(?) AND u.status=?`,
+      [profile.email, 'active'],
+    );
+    if (!rows.length) {
+      return redirectGoogleError(res, 'No active account was found for this Google email. Register first.');
+    }
+
+    const user = {
+      id: rows[0].id,
+      name: rows[0].name,
+      email: rows[0].email,
+      role: rows[0].role,
+      operator_id: rows[0].operator_id,
+      driver_id: rows[0].driver_id,
+    };
+    const token = jwt.sign(user, JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '8h' });
+    const googleSession = jwt.sign({ user, token }, JWT_SECRET, { expiresIn: '5m' });
+
+    await audit({ user, ip: req.ip }, 'LOGIN_SUCCESS', 'user', user.id, 'User logged in with Google');
+    res.cookie('triportal_google_session', googleSession, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 5 * 60 * 1000,
+      path: '/api/auth/google/session',
+    });
+    res.redirect(GOOGLE_FRONTEND_CALLBACK_URI);
+  } catch (error) {
+    console.error('Google OAuth callback failed:', error);
+    redirectGoogleError(res, 'Google sign-in could not be completed.');
+  }
+});
+
+app.get('/api/auth/google/session', (req, res) => {
+  const cookieHeader = req.headers.cookie || '';
+  const match = cookieHeader.match(/(?:^|;\s*)triportal_google_session=([^;]+)/);
+  if (!match) return res.status(401).json({ error: 'Google sign-in session expired.' });
+
+  try {
+    const session = jwt.verify(decodeURIComponent(match[1]), JWT_SECRET);
+    res.clearCookie('triportal_google_session', { path: '/api/auth/google/session' });
+    res.json({ user: session.user, token: session.token });
+  } catch {
+    res.clearCookie('triportal_google_session', { path: '/api/auth/google/session' });
+    res.status(401).json({ error: 'Google sign-in session expired.' });
+  }
+});
+
+// ── start ──────────────────────────────────────────────────
+const isDirectRun = process.argv[1]
+  && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isDirectRun) {
+  app.listen(PORT, () => {
+    console.log(`TRIPORTAL Supabase API running on port ${PORT}`);
+  });
+}
+
+export default app;

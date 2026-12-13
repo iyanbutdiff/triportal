@@ -165,7 +165,7 @@ const AdminLayout = () => {
                   </div>
                   <div className="hidden sm:block text-left">
                     <p className="text-white text-xs font-semibold leading-tight truncate max-w-[100px]">{user?.name}</p>
-                    <p className="text-gray-400 text-xs leading-tight">Administrator</p>
+                    <p className="text-gray-400 text-xs leading-tight capitalize">{user?.role === 'staff' ? 'BPLD Staff' : 'Administrator'}</p>
                   </div>
                   <FaCaretDown className="text-gray-400" size={10} />
                 </button>

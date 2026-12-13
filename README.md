@@ -1,140 +1,211 @@
 # TRIPORTAL
 
-TRIPORTAL is a responsive web application for the Naujan Municipal Business Permit and License Division (BPLD) to manage tricycle permits, operator and driver records, permit status, fee payments, SMS reminders, reports, and audit logs.
+TRIPORTAL is a responsive portal for the Naujan Municipal Business Permit and License Division (BPLD) to manage tricycle permits, operators, drivers, tricycles, payments, SMS reminders, reports, and audit logs.
 
 ## Scope
 
 - Tricycle permits only.
-- BPLD administrators/staff review, validate, approve, issue, renew, and manage permits.
-- Operators manage their own records and permits and may initiate and view their own payments.
-- Drivers may view only records linked to their own operator/driver profile.
-- This system does not manage unrelated municipal permits, tricycle inventory/sales/fare accounting, or offline mobile sync.
+- BPLD administrators/staff approve, issue, renew, and manage permits.
+- Administrators may add a tricycle while issuing a permit; operators may register tricycles from their own dashboard. New tricycles are linked to the selected or authenticated operator.
+- Operators may view/manage their own operator profile, tricycles, permits, payment history, and SMS history.
+- Operators and drivers may view and print permits available to their account; drivers may view only their own linked records.
+- Adding a tricycle creates the vehicle record; BPLD still reviews and issues its permit separately.
+- No unrelated permit categories, fare/sales accounting, inventory, or offline sync.
 
-## Existing implementation
+## Stack
 
-- React + Vite + TypeScript frontend.
-- Express REST API.
-- Local MySQL development database or Supabase/PostgreSQL-compatible schema.
-- JWT sessions, bcrypt password hashing, role checks, record ownership filters, audit logs, SMS provider abstraction, and PDF/CSV/XLSX exports.
-
-The included Express service is the operational API. PHP/Laravel is not installed in the current workspace. A separate Laravel migration can replace the API, but the React frontend and Supabase schema are ready to integrate.
+- React 18, Vite, and TypeScript
+- Express REST API
+- Supabase PostgreSQL
+- JWT authentication and bcrypt password hashing
+- PDF, CSV, and XLSX exports
 
 ## Prerequisites
 
-- Node.js 20 or newer
+- Node.js 20+
 - npm
-- MySQL 8+ for the included local API
-- Optional: Supabase project and PostgreSQL connection
-- Optional: external SMS provider account
+- A Supabase project
 
-## Local setup
+## 1. Create the Supabase database
+
+1. Create a project at Supabase.
+2. Open **SQL Editor**.
+3. Run [supabase/schema.sql](supabase/schema.sql).
+4. The schema creates all TRIPORTAL tables and does not seed a demo administrator account.
+
+   ### Operator and driver accounts
+
+   Operators register through `/register` and receive an `operator` role linked to their operator profile. If BPLD already created the operator profile, the applicant must enter the matching name, phone, birth date, and registered email so the account can be safely linked instead of creating a duplicate.
+
+   Drivers register with their license number and expiry date plus the email of their linked operator. The account receives the `driver` role and is linked to that operator. BPLD staff accounts use the `staff` role; administrator access is reserved for `admin` and `staff`.
+
+   Successful sign-in redirects users to their role dashboard. The API independently enforces the role and owner scope; hiding a page in the frontend is not the security boundary.
+
+Use a separate production password outside local development.
+
+## 2. Obtain database connection settings
+
+In Supabase, open **Connect** and select the **Transaction pooler** connection.
+
+Collect:
+
+- Host
+- Port, normally `6543`
+- Database name: `postgres`
+- Database user, normally `postgres.<project-reference>`
+- Database password
+
+For a server using persistent Node process, the direct session pooler or direct PostgreSQL host may be used. Transaction pooler port `6543` is preferable for serverless environments.
+
+## 3. Configure local environment
 
 ```powershell
-cd C:\Users\Ian Louise\Desktop\Triportal
-npm install
+cd "C:\Users\Ian Louise\Desktop\Triportal"
 Copy-Item .env.example .env
 ```
 
-Create the MySQL database and seed data:
+Set these values in `.env`:
 
-```powershell
-mysql -u root -p < triportal_database.sql
+```dotenv
+SUPABASE_DB_HOST=aws-0-region.pooler.supabase.com
+SUPABASE_DB_PORT=6543
+SUPABASE_DB_NAME=postgres
+SUPABASE_DB_USER=postgres.project-reference
+SUPABASE_DB_PASSWORD=your-supabase-database-password
+SUPABASE_DB_SSL=true
+JWT_SECRET=replace-with-a-long-random-secret
+JWT_EXPIRES_IN=8h
+GOOGLE_CLIENT_ID=replace-with-google-oauth-client-id
+GOOGLE_CLIENT_SECRET=replace-with-google-oauth-client-secret
+GOOGLE_REDIRECT_URI=http://localhost:4000/api/auth/google/callback
+GOOGLE_FRONTEND_CALLBACK_URI=http://localhost:5173/auth/google/callback
+CORS_ORIGIN=http://localhost:5173
 ```
 
-Set database and secret values in `.env`. At minimum set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and a unique `JWT_SECRET`.
-
-Start the API and frontend in separate terminals:
+Generate a JWT secret:
 
 ```powershell
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+Never commit `.env`, database passwords, Supabase keys, JWT secrets, or SMS credentials.
+
+For Google sign-in, create a Google OAuth 2.0 **Web application** client and add
+`http://localhost:4000/api/auth/google/callback` as an authorized redirect URI.
+Set the client ID and secret in `.env`. Google sign-in matches the verified Google
+email to an active account already registered in TRIPORTAL.
+
+## 4. Install and run
+
+```powershell
+npm install
 npm run server
+```
+
+Start a second terminal:
+
+```powershell
 npm run dev
 ```
 
-Open the Vite URL (normally `http://localhost:5173`).
+Open the Vite URL, normally `http://localhost:5173`.
 
-Default administrator:
+Verify the database connection:
 
-- Email: `admin@admin.com`
-- Password: `adminpermit`
-- Role: `admin`
+```powershell
+Invoke-RestMethod http://localhost:4000/api/health
+```
 
-If the SQL seed has already run, rerun only an idempotent admin update or recreate the database. Never use a known default password outside a protected local/development deployment.
+## Supabase security
 
-## Environment variables
+The Node API connects directly to Supabase PostgreSQL using server-side credentials. It must remain server-side and is never exposed through Vite.
 
-Frontend:
+The schema enables Row Level Security on application tables. The API performs role and ownership authorization for these operations. Supabase RLS policies must also be finalized before granting browser sessions direct table access. Do not enable anonymous direct access merely to make the prototype work.
 
-- `VITE_API_BASE_URL`: optional API origin used by an adapter if deployed separately.
+Recommended direct policies:
 
-Backend:
-
-- `API_PORT`: Express API port.
-- `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`: MySQL local connection.
-- `JWT_SECRET`: required random signing secret in production.
-- `JWT_EXPIRES_IN`: session lifetime, default `8h`.
-- `SMS_API_URL`: external SMS provider HTTP endpoint.
-- `SMS_API_KEY`: SMS provider bearer token/API key.
-- `SMS_TIMEOUT_MS`: provider request timeout.
-
-Supabase options:
-
-- `SUPABASE_DB_HOST`
-- `SUPABASE_DB_PORT`
-- `SUPABASE_DB_NAME`
-- `SUPABASE_DB_USER`
-- `SUPABASE_DB_PASSWORD`
-
-Do not commit `.env`, API keys, database passwords, or SMS credentials.
-
-## Supabase setup
-
-1. Create a Supabase project.
-2. Open the SQL editor and run `supabase/schema.sql`.
-3. Set the direct or pooled PostgreSQL values as environment variables in the hosted API.
-4. Enable SSL where required.
-5. Prefer Supabase transaction pooler port `6543` for serverless workloads.
-6. Keep Row Level Security enabled. Application JWTs and server-side service credentials must enforce role/ownership policies. The included API currently owns authorization logic and must not be bypassed by granting anonymous database access.
-
-The Supabase schema provides users, operators, drivers, tricycles, permits, payments, SMS logs/templates, and audit logs. It seeds the default admin with a bcrypt-compatible PostgreSQL password hash.
+- No anonymous access.
+- Admin/staff access to BPLD records.
+- Operator access only where `operator_id` matches the operator identity.
+- Driver access only where `operator_id` matches the driver's linked operator.
 
 ## SMS configuration
 
-SMS delivery is intentionally provider-agnostic. With no `SMS_API_URL` or `SMS_API_KEY`, sends enter mock mode and are recorded as delivered for safe local testing. When configured, the API POSTs `{ to, message }` to `SMS_API_URL` with a bearer `SMS_API_KEY`.
+When `SMS_API_URL` and `SMS_API_KEY` are empty, SMS sends use safe mock delivery and are recorded in Supabase.
 
-Only registered operator mobile numbers should be used for bulk reminders. Failed sends remain in SMS logs for BPLD follow-up and can be retried.
+```dotenv
+SMS_API_URL=https://your-sms-provider.example/messages
+SMS_API_KEY=your-provider-api-key
+SMS_TIMEOUT_MS=10000
+```
 
-## Payments
+SMS delivery is provider-agnostic and POSTs `{ to, message }` to the configured endpoint with bearer authentication.
 
-TRIPORTAL is not a payment processor. It records external provider references, amounts, status, timestamps, permit/operator links, and callbacks. Confirmed payments update permit payment status to `paid`; pending remains pending; failed remains unpaid.
+## Payment configuration
+
+TRIPORTAL records external payment provider activity; it is not a processor or bank.
+
+Payment callbacks record:
+
+- Reference
+- Amount
+- Status: `pending`, `confirmed`, or `failed`
+- Timestamp
+- Permit and operator linkage
 
 ## Vercel deployment
 
-1. Deploy the Vite frontend with the repository root.
-2. Set Vite environment variables in Vercel.
-3. Set `VITE_API_BASE_URL` to the separately hosted API URL if it is not on the same origin.
-4. `vercel.json` contains the SPA fallback for React Router routes.
-5. Do not deploy the Express/MySQL API as one of Vercel's static/frontend routes.
+The repository includes a Vercel serverless Express entrypoint at
+`api/index.js`. The `/api/*` routes are sent to it before the React SPA fallback.
 
-For the frontend and API on separate origins, configure CORS to the exact Vercel domain and set Vercel environment variables only in the Vercel project. Host Express on a persistent Node host or convert it to a Laravel/Vercel-compatible serverless architecture. Avoid relying on ephemeral disk, local sessions, or SQLite.
+### Vercel environment variables
 
-Database hosting:
+```dotenv
+SUPABASE_DB_HOST=
+SUPABASE_DB_PORT=6543
+SUPABASE_DB_NAME=postgres
+SUPABASE_DB_USER=
+SUPABASE_DB_PASSWORD=
+SUPABASE_DB_SSL=true
+DB_POOL_MAX=5
+DB_CONNECT_TIMEOUT_MS=10000
+JWT_SECRET=
+JWT_EXPIRES_IN=8h
+CORS_ORIGIN=https://tripotal.vercel.app
+SMS_API_URL=
+SMS_API_KEY=
+SMS_TIMEOUT_MS=10000
+```
 
-- Use Supabase PostgreSQL and pooled connections.
-- Keep secrets server-side.
-- Use short-lived JWTs and server-side bcrypt verification.
-- Set connection limits, health checks, request timeouts, and no in-memory sessions.
+Set the variables in Vercel under **Project → Settings → Environment Variables**
+for Production (and Preview if needed). Use the exact Vercel domain in
+`CORS_ORIGIN`, with no trailing slash.
+
+Add this frontend variable in Vercel as a **Config** value:
+
+```dotenv
+VITE_API_BASE_URL=https://tripotal.vercel.app
+```
+
+Do not append `/api` or include a trailing slash. Redeploy after changing
+environment variables.
+
+The serverless function uses the Supabase pooled connection settings. Keep
+database credentials and `JWT_SECRET` server-side only.
 
 ## Testing checklist
 
-- [ ] Default admin login succeeds with `admin@admin.com` / `adminpermit`.
-- [ ] Invalid credentials and inactive accounts fail with clear errors.
-- [ ] Operators can see/edit only their own operator, permit, payment, and SMS records.
-- [ ] Drivers can see only records linked to their own operator/driver record.
-- [ ] Direct unauthorized API requests return `403` and create a denied-access audit entry.
-- [ ] `Active`, `Expiring Soon`, and `Expired` classifications match expiry dates and the 30-day threshold.
-- [ ] Permit renewal updates expiry and status without bypassing role checks.
-- [ ] Payment callbacks store reference, amount, status, timestamp, permit, and operator.
-- [ ] SMS mock mode logs sends locally; provider mode logs failures and retries.
-- [ ] CSV, XLSX, and PDF reports download with live summary data.
-- [ ] Audit log captures login, payment, registration, resend, and denied-access actions.
-- [ ] Mobile layouts remain usable for login and Admin navigation.
+- [ ] Supabase health endpoint succeeds.
+- [ ] Admin/staff login works with an approved account.
+- [ ] Invalid credentials return `401`.
+- [ ] Admin/staff sign in to `/admin`; operator and driver accounts land on their own portal.
+- [ ] A user cannot open another role’s dashboard by entering its URL.
+- [ ] Operators can access only owned permits, payments, and SMS logs.
+- [ ] Drivers can access only linked records.
+- [ ] Unauthorized API calls return `403` and create audit entries.
+- [ ] Permit status refresh produces active, expiring-soon, and expired records.
+- [ ] Payment callbacks update permit payment status.
+- [ ] SMS mock/provider failures are logged and retryable.
+- [ ] PDF, CSV, and XLSX exports download successfully.
+- [ ] Audit logs record key actions.
+- [ ] Mobile layouts remain usable.

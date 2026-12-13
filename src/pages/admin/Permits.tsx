@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FaPlus, FaSearch, FaEdit, FaTrash, FaTimes, FaEye, FaPrint, FaFilter, FaSync } from 'react-icons/fa';
 import {
-  apiGetPermits, apiGetOperators, apiGetTricycles,
+  apiGetPermits, apiGetOperators, apiGetTricycles, apiCreateTricycle,
   apiCreatePermit, apiUpdatePermit, apiDeletePermit, apiRenewPermit,
   type Permit, type Operator, type Tricycle,
 } from '../../api/client';
@@ -40,6 +40,12 @@ const Permits = () => {
   const [errors,    setErrors]    = useState<Record<string,string>>({});
   const [saving,    setSaving]    = useState(false);
   const [banner,    setBanner]    = useState('');
+  const [addTricycleOpen, setAddTricycleOpen] = useState(false);
+  const [savingTricycle, setSavingTricycle] = useState(false);
+  const [tricycleError, setTricycleError] = useState('');
+  const [newTricycle, setNewTricycle] = useState({
+    plate_no: '', body_no: '', make: '', model: '', year: String(new Date().getFullYear()),
+  });
 
   const load = async () => {
     try {
@@ -50,8 +56,8 @@ const Permits = () => {
   };
   useEffect(() => { load(); }, []);
 
-  const getOp  = (id: number) => operators.find(o => o.id === id);
-  const getTri = (id: number) => tricycles.find(t => t.id === id);
+  const getOp  = (id: number | string) => operators.find(o => Number(o.id) === Number(id));
+  const getTri = (id: number | string) => tricycles.find(t => Number(t.id) === Number(id));
 
   const filtered = permits
     .filter(p => activeTab === 'all' || p.status === activeTab)
@@ -62,12 +68,50 @@ const Permits = () => {
 
   const tabCount = (t: TabFilter) => t === 'all' ? permits.length : permits.filter(p => p.status === t).length;
 
-  const openAdd  = () => { setEditItem(null); setForm(initForm); setErrors({}); setModalOpen(true); };
+  const openAdd  = () => {
+    setEditItem(null); setForm(initForm); setErrors({});
+    setAddTricycleOpen(false); setTricycleError('');
+    setNewTricycle({ plate_no: '', body_no: '', make: '', model: '', year: String(new Date().getFullYear()) });
+    setModalOpen(true);
+  };
   const openEdit = (p: Permit) => {
     setEditItem(p);
     setForm({ operator_id:p.operator_id, tricycle_id:p.tricycle_id, type:p.type, issued_date:p.issued_date,
               expiry_date:p.expiry_date, status:p.status, fee:p.fee, payment_status:p.payment_status });
-    setErrors({}); setModalOpen(true);
+    setErrors({}); setAddTricycleOpen(false); setTricycleError(''); setModalOpen(true);
+  };
+
+  const handleAddTricycle = async () => {
+    if (!form.operator_id) {
+      setTricycleError('Select an operator before adding a tricycle.');
+      return;
+    }
+    if (![newTricycle.plate_no, newTricycle.body_no, newTricycle.make, newTricycle.model].every(value => value.trim())) {
+      setTricycleError('Enter the plate number, body number, make, and model.');
+      return;
+    }
+    const modelYear = Number(newTricycle.year);
+    if (!Number.isInteger(modelYear) || modelYear < 1900 || modelYear > new Date().getFullYear() + 1) {
+      setTricycleError('Enter a valid tricycle model year.');
+      return;
+    }
+    setSavingTricycle(true);
+    setTricycleError('');
+    try {
+      const created = await apiCreateTricycle({
+        ...newTricycle,
+        year: modelYear,
+        operator_id: form.operator_id,
+      });
+      setTricycles(current => [...current, created]);
+      setForm(current => ({ ...current, tricycle_id: created.id }));
+      setAddTricycleOpen(false);
+      setNewTricycle({ plate_no: '', body_no: '', make: '', model: '', year: String(new Date().getFullYear()) });
+    } catch (createError) {
+      setTricycleError(createError instanceof Error ? createError.message : 'Could not add tricycle.');
+    } finally {
+      setSavingTricycle(false);
+    }
   };
 
   const validate = () => {
@@ -251,8 +295,8 @@ const Permits = () => {
                 </span>
               </div>
               {[
-                {label:'Operator', value:viewItem.operator_name??'—'},
-                {label:'Tricycle', value:viewItem.plate_no??'—'},
+                {label:'Operator', value:viewItem.operator_name ?? (getOp(viewItem.operator_id) ? `${getOp(viewItem.operator_id)!.first_name} ${getOp(viewItem.operator_id)!.last_name}` : '—')},
+                {label:'Tricycle', value:viewItem.plate_no ?? getTri(viewItem.tricycle_id)?.plate_no ?? '—'},
                 {label:'Type',     value:viewItem.type},
                 {label:'Issued',   value:new Date(viewItem.issued_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
                 {label:'Expiry',   value:new Date(viewItem.expiry_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
@@ -296,8 +340,8 @@ const Permits = () => {
                 <div className="space-y-2 text-sm">
                   {[
                     {label:'Permit No.',  value:printItem.permit_no},
-                    {label:'Operator',    value:printItem.operator_name??'—'},
-                    {label:'Plate No.',   value:printItem.plate_no??'—'},
+                    {label:'Operator',    value:printItem.operator_name ?? (getOp(printItem.operator_id) ? `${getOp(printItem.operator_id)!.first_name} ${getOp(printItem.operator_id)!.last_name}` : '—')},
+                    {label:'Plate No.',   value:printItem.plate_no ?? getTri(printItem.tricycle_id)?.plate_no ?? '—'},
                     {label:'Date Issued', value:new Date(printItem.issued_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
                     {label:'Valid Until', value:new Date(printItem.expiry_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
                   ].map(r=>(
@@ -340,20 +384,53 @@ const Permits = () => {
               <div>
                 <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Operator</label>
                 <select className={`input-field text-sm py-2 bg-white ${errors.operator_id?'border-red-400':''}`}
-                  value={form.operator_id||''} onChange={e=>set('operator_id',Number(e.target.value))}>
+                  value={form.operator_id||''} onChange={e=>{
+                    setForm(current=>({...current,operator_id:Number(e.target.value)||0,tricycle_id:0}));
+                    setAddTricycleOpen(false);
+                  }}>
                   <option value="">— Select Operator —</option>
                   {operators.map(o=><option key={o.id} value={o.id}>{o.first_name} {o.last_name} ({o.operator_no})</option>)}
                 </select>
                 {errors.operator_id&&<p className="text-red-500 text-xs mt-0.5">{errors.operator_id}</p>}
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Tricycle</label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">Tricycle</label>
+                  <button type="button" disabled={!form.operator_id} onClick={()=>{setTricycleError('');setAddTricycleOpen(open=>!open);}}
+                    className="text-xs font-semibold text-[#1a2e4a] hover:text-[#c9a84c] disabled:text-gray-300">
+                    <FaPlus className="inline mr-1" size={9}/>Add Tricycle
+                  </button>
+                </div>
                 <select className={`input-field text-sm py-2 bg-white ${errors.tricycle_id?'border-red-400':''}`}
                   value={form.tricycle_id||''} onChange={e=>set('tricycle_id',Number(e.target.value))}>
                   <option value="">— Select Tricycle —</option>
-                  {tricycles.map(t=><option key={t.id} value={t.id}>{t.plate_no} — {t.make} {t.model}</option>)}
+                  {tricycles.filter(t=>Number(t.operator_id)===Number(form.operator_id)).map(t=><option key={t.id} value={t.id}>{t.plate_no} — {t.make} {t.model}</option>)}
                 </select>
                 {errors.tricycle_id&&<p className="text-red-500 text-xs mt-0.5">{errors.tricycle_id}</p>}
+                {addTricycleOpen&&(
+                  <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-3">
+                    <p className="text-xs font-semibold text-[#1a2e4a]">Register a tricycle for the selected operator</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input required className="input-field text-xs py-2" placeholder="Plate number" value={newTricycle.plate_no}
+                        onChange={e=>setNewTricycle(current=>({...current,plate_no:e.target.value}))}/>
+                      <input required className="input-field text-xs py-2" placeholder="Body number" value={newTricycle.body_no}
+                        onChange={e=>setNewTricycle(current=>({...current,body_no:e.target.value}))}/>
+                      <input required className="input-field text-xs py-2" placeholder="Make" value={newTricycle.make}
+                        onChange={e=>setNewTricycle(current=>({...current,make:e.target.value}))}/>
+                      <input required className="input-field text-xs py-2" placeholder="Model" value={newTricycle.model}
+                        onChange={e=>setNewTricycle(current=>({...current,model:e.target.value}))}/>
+                      <input required type="number" min="1900" max={new Date().getFullYear()+1} className="input-field text-xs py-2"
+                        aria-label="Model year" placeholder="Year" value={newTricycle.year}
+                        onChange={e=>setNewTricycle(current=>({...current,year:e.target.value}))}/>
+                    </div>
+                    {tricycleError&&<p role="alert" className="text-xs text-red-600">{tricycleError}</p>}
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={()=>setAddTricycleOpen(false)} className="btn-outline text-xs px-3 py-1.5">Cancel</button>
+                      <button type="button" disabled={savingTricycle} onClick={()=>void handleAddTricycle()}
+                        className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">{savingTricycle?'Saving…':'Save Tricycle'}</button>
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <div>

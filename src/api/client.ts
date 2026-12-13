@@ -3,7 +3,7 @@
 //  All fetch calls go through here. Vite proxies /api → :4000
 // ============================================================
 
-const BASE = '/api';
+const BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '') + '/api';
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const token = localStorage.getItem('triportal_token');
@@ -67,9 +67,18 @@ export interface Tricycle {
   body_no: string;
   make: string;
   model: string;
-  year: string;
+  year: number;
   operator_id: number;
   status: 'active' | 'inactive';
+}
+
+export interface NewTricycle {
+  plate_no: string;
+  body_no: string;
+  make: string;
+  model: string;
+  year: number;
+  operator_id?: number;
 }
 
 export interface Permit {
@@ -201,6 +210,7 @@ export const apiToggleDriver = (id: number, status: 'active' | 'inactive') =>
 
 // Tricycles
 export const apiGetTricycles = () => get<Tricycle[]>('/tricycles');
+export const apiCreateTricycle = (b: NewTricycle) => post<Tricycle>('/tricycles', b);
 
 // Permits
 export const apiGetPermits    = ()                      => get<Permit[]>('/permits');

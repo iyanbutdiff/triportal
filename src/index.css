@@ -44,4 +44,17 @@
   .no-print { display: none !important; }
   body { background: white; }
   .print-only { display: block !important; }
+  body.printing-permit * { visibility: hidden !important; }
+  body.printing-permit .permit-print-target,
+  body.printing-permit .permit-print-target * { visibility: visible !important; }
+  body.printing-permit .permit-print-target {
+    position: fixed !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+  }
 }

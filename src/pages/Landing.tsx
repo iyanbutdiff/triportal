@@ -1,6 +1,8 @@
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { useAuth } from '../context/AuthContext';
+import { getServicePath, type ServiceKey } from '../utils/serviceLinks';
 import heroBg from '../assets/images/naujan-tricycles-hero.jpg';
 import {
   FaTruck, FaSync, FaCreditCard, FaCommentAlt, FaCheckCircle,
@@ -10,8 +12,17 @@ import {
 
 const Landing = () => {
   const navigate = useNavigate();
+  const { user, isAuthenticated } = useAuth();
   const scrollTo = (id: string): void => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const openService = (service: ServiceKey): void => {
+    if (!isAuthenticated || !user) {
+      navigate('/login', { state: { service } });
+      return;
+    }
+    navigate(getServicePath(user.role, service));
   };
 
   return (
@@ -91,17 +102,20 @@ const Landing = () => {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-7">
             {[
-              { icon: <FaTruck size={28}/>,      title: 'Permit Application',   desc: 'Register as a tricycle operator or driver and submit your permit application online without visiting the office.' },
-              { icon: <FaSync size={28}/>,       title: 'Permit Renewal',       desc: 'Renew your expiring tricycle permit easily. Receive automated reminders before your permit expires.' },
-              { icon: <FaCreditCard size={28}/>, title: 'Online Payment',       desc: 'Pay permit fees via GCash, Maya, or bank transfer. All transactions are recorded and receipts issued.' },
-              { icon: <FaCommentAlt size={28}/>, title: 'SMS Notifications',    desc: 'Receive SMS reminders for permit expiry, renewal confirmations, and payment acknowledgements.' },
+              { icon: <FaTruck size={28}/>,      title: 'Permit Application',   desc: 'Register as a tricycle operator or driver and submit your permit application online without visiting the office.', service: 'application' as const },
+              { icon: <FaSync size={28}/>,       title: 'Permit Renewal',       desc: 'Renew your expiring tricycle permit easily. Receive automated reminders before your permit expires.', service: 'renewal' as const },
+              { icon: <FaCreditCard size={28}/>, title: 'Online Payment',       desc: 'Pay permit fees via GCash, Maya, or bank transfer. All transactions are recorded and receipts issued.', service: 'payment' as const },
+              { icon: <FaCommentAlt size={28}/>, title: 'SMS Notifications',    desc: 'Receive SMS reminders for permit expiry, renewal confirmations, and payment acknowledgements.', service: 'sms' as const },
             ].map(s => (
-              <div key={s.title}
-                className="group bg-[#f4f6f9] hover:bg-[#1a2e4a] rounded-xl p-7 border border-gray-100 transition-all duration-300 cursor-default">
+              <button key={s.title} type="button" onClick={() => openService(s.service)}
+                className="group bg-[#f4f6f9] hover:bg-[#1a2e4a] rounded-xl p-7 border border-gray-100 transition-all duration-300 text-left cursor-pointer">
                 <div className="text-[#c9a84c] mb-4 group-hover:scale-110 transition-transform duration-300 inline-block">{s.icon}</div>
                 <h3 className="font-bold text-[#1a2e4a] group-hover:text-white text-base mb-2 transition-colors">{s.title}</h3>
                 <p className="text-gray-500 group-hover:text-gray-300 text-sm leading-relaxed transition-colors">{s.desc}</p>
-              </div>
+                <span className="inline-flex items-center gap-1.5 mt-4 text-xs font-bold text-[#1a2e4a] group-hover:text-[#c9a84c] transition-colors">
+                  Open service <FaArrowRight size={10} />
+                </span>
+              </button>
             ))}
           </div>
         </div>
