@@ -20,7 +20,7 @@ const payStyle: Record<string,string> = {
 };
 
 const tabs: TabFilter[] = ['all','active','expiring_soon','expired','pending'];
-const initForm = { operator_id:0, tricycle_id:0, type:'new' as 'new'|'renewal', issued_date:'', expiry_date:'', status:'active' as Permit['status'], fee:850, payment_status:'pending' as Permit['payment_status'] };
+const initForm = { operator_id:0, tricycle_id:0, driver_id:null as number|null, type:'new' as 'new'|'renewal', routing:'', issued_date:'', expiry_date:'', status:'pending' as Permit['status'], fee:850, payment_status:'unpaid' as Permit['payment_status'] };
 
 const Permits = () => {
   const [permits,   setPermits]   = useState<Permit[]>([]);
@@ -76,7 +76,7 @@ const Permits = () => {
   };
   const openEdit = (p: Permit) => {
     setEditItem(p);
-    setForm({ operator_id:p.operator_id, tricycle_id:p.tricycle_id, type:p.type, issued_date:p.issued_date,
+    setForm({ operator_id:p.operator_id, tricycle_id:p.tricycle_id ?? 0, driver_id:p.driver_id ?? null, type:p.type, routing:p.routing, issued_date:p.issued_date,
               expiry_date:p.expiry_date, status:p.status, fee:p.fee, payment_status:p.payment_status });
     setErrors({}); setAddTricycleOpen(false); setTricycleError(''); setModalOpen(true);
   };
@@ -117,7 +117,8 @@ const Permits = () => {
   const validate = () => {
     const e: Record<string,string> = {};
     if (!form.operator_id)  e.operator_id  = 'Select an operator';
-    if (!form.tricycle_id)  e.tricycle_id  = 'Select a tricycle';
+    if (!form.tricycle_id && !form.driver_id) e.tricycle_id = 'Select a tricycle';
+    if (!form.routing.trim()) e.routing = 'Enter the permitted route or area';
     if (!form.issued_date)  e.issued_date  = 'Required';
     if (!form.expiry_date)  e.expiry_date  = 'Required';
     return e;
@@ -221,19 +222,20 @@ const Permits = () => {
           <table className="w-full text-xs">
             <thead className="bg-[#f4f6f9] border-b border-gray-100">
               <tr>
-                {['Permit No.','Operator','Tricycle','Type','Issued','Expiry','Status','Payment','Actions'].map(h=>(
+                {['Permit No.','Operator','Tricycle','Routing','Type','Issued','Expiry','Status','Payment','Actions'].map(h=>(
                   <th key={h} className="text-left text-gray-500 font-semibold px-4 py-2.5 uppercase tracking-wide whitespace-nowrap">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
               {filtered.length===0 ? (
-                <tr><td colSpan={9} className="text-center py-14 text-gray-400">No permits found.</td></tr>
+                <tr><td colSpan={10} className="text-center py-14 text-gray-400">No permits found.</td></tr>
               ) : filtered.map(p=>(
                 <tr key={p.id} className={`hover:bg-[#f9fafb] transition-colors ${p.status==='expiring_soon'?'bg-amber-50/30':p.status==='expired'?'bg-red-50/30':''}`}>
                   <td className="px-4 py-3 font-mono font-semibold text-[#1a2e4a]">{p.permit_no}</td>
                   <td className="px-4 py-3 font-medium text-[#1a2e4a] whitespace-nowrap">{p.operator_name ?? (getOp(p.operator_id) ? `${getOp(p.operator_id)!.first_name} ${getOp(p.operator_id)!.last_name}` : '—')}</td>
-                  <td className="px-4 py-3 text-gray-600">{p.plate_no ?? getTri(p.tricycle_id)?.plate_no ?? '—'}</td>
+                  <td className="px-4 py-3 text-gray-600">{p.plate_no ?? getTri(p.tricycle_id ?? 0)?.plate_no ?? 'Driver permit'}</td>
+                  <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{p.routing}</td>
                   <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded text-xs font-semibold ${p.type==='new'?'bg-blue-100 text-blue-700':'bg-purple-100 text-purple-700'}`}>{p.type}</span></td>
                   <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{new Date(p.issued_date).toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'2-digit'})}</td>
                   <td className="px-4 py-3 whitespace-nowrap">
@@ -296,8 +298,9 @@ const Permits = () => {
               </div>
               {[
                 {label:'Operator', value:viewItem.operator_name ?? (getOp(viewItem.operator_id) ? `${getOp(viewItem.operator_id)!.first_name} ${getOp(viewItem.operator_id)!.last_name}` : '—')},
-                {label:'Tricycle', value:viewItem.plate_no ?? getTri(viewItem.tricycle_id)?.plate_no ?? '—'},
+                {label:'Tricycle', value:viewItem.plate_no ?? getTri(viewItem.tricycle_id ?? 0)?.plate_no ?? 'Driver permit'},
                 {label:'Type',     value:viewItem.type},
+                {label:'Routing',  value:viewItem.routing},
                 {label:'Issued',   value:new Date(viewItem.issued_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
                 {label:'Expiry',   value:new Date(viewItem.expiry_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
                 {label:'Fee',      value:`₱${viewItem.fee.toLocaleString()}`},
@@ -341,7 +344,8 @@ const Permits = () => {
                   {[
                     {label:'Permit No.',  value:printItem.permit_no},
                     {label:'Operator',    value:printItem.operator_name ?? (getOp(printItem.operator_id) ? `${getOp(printItem.operator_id)!.first_name} ${getOp(printItem.operator_id)!.last_name}` : '—')},
-                    {label:'Plate No.',   value:printItem.plate_no ?? getTri(printItem.tricycle_id)?.plate_no ?? '—'},
+                    {label:'Plate No.',   value:printItem.plate_no ?? getTri(printItem.tricycle_id ?? 0)?.plate_no ?? 'Driver permit'},
+                    {label:'Routing',     value:printItem.routing},
                     {label:'Date Issued', value:new Date(printItem.issued_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
                     {label:'Valid Until', value:new Date(printItem.expiry_date).toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})},
                   ].map(r=>(
@@ -438,6 +442,13 @@ const Permits = () => {
                   <select className="input-field text-sm py-2 bg-white" value={form.type} onChange={e=>set('type',e.target.value)}>
                     <option value="new">New</option><option value="renewal">Renewal</option>
                   </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Routing / Route Area</label>
+                  <input className={`input-field text-sm py-2 ${errors.routing?'border-red-400':''}`}
+                    value={form.routing} onChange={e=>set('routing',e.target.value)}
+                    placeholder="e.g. Poblacion - Bancuro route"/>
+                  {errors.routing&&<p className="text-red-500 text-xs mt-0.5">{errors.routing}</p>}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Issued</label>

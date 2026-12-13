@@ -5,7 +5,7 @@ create table if not exists users (
   name text not null,
   email text not null unique,
   password_hash text not null,
-  role text not null check (role in ('admin','staff','operator','driver')),
+  role text not null check (role in ('admin','operator','driver')),
   operator_id bigint,
   driver_id bigint,
   status text not null default 'active',
@@ -60,8 +60,10 @@ create table if not exists permits (
   id bigint generated always as identity primary key,
   permit_no text not null unique,
   operator_id bigint not null references operators(id),
-  tricycle_id bigint not null references tricycles(id),
+  tricycle_id bigint references tricycles(id),
+  driver_id bigint references drivers(id),
   type text not null check (type in ('new','renewal')),
+  routing text not null default 'To be assigned',
   issued_date date not null,
   expiry_date date not null,
   status text not null check (status in ('active','expiring_soon','expired','pending')),
@@ -77,12 +79,13 @@ create table if not exists payments (
   reference_no text not null unique,
   permit_id bigint not null references permits(id),
   operator_id bigint not null references operators(id),
+  driver_id bigint references drivers(id),
   amount numeric(10,2) not null,
   method text not null check (method in ('gcash','maya','cash','bank')),
   or_number text,
   ewallet_ref text,
   bank_ref text,
-  status text not null check (status in ('confirmed','pending','failed')),
+  status text not null check (status in ('pending','paid','failed','verified')),
   payment_date date not null,
   remarks text,
   created_at timestamptz not null default now()
@@ -132,6 +135,18 @@ create table if not exists system_settings (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists notifications (
+  id bigint generated always as identity primary key,
+  recipient_role text not null default 'admin',
+  title text not null,
+  message text not null,
+  type text not null,
+  permit_id bigint references permits(id),
+  application_user_id bigint references users(id),
+  read_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
 create table if not exists fee_schedule (
   id bigint generated always as identity primary key,
   fee_type text not null,
@@ -144,6 +159,10 @@ create table if not exists fee_schedule (
 
 alter table drivers add column if not exists registered_at date not null default current_date;
 alter table permits add column if not exists updated_at timestamptz not null default now();
+alter table permits add column if not exists routing text not null default 'To be assigned';
+alter table permits add column if not exists driver_id bigint references drivers(id);
+alter table permits alter column tricycle_id drop not null;
+alter table payments add column if not exists driver_id bigint references drivers(id);
 
 do $$
 begin
@@ -174,6 +193,10 @@ where u.role='driver'
   and u.driver_id is null
   and lower(u.email)=lower(d.email);
 
+insert into users (name,email,password_hash,role,status)
+values ('BPLD Administrator','admin@admin.com',crypt('adminpermit',gen_salt('bf',12)),'admin','active')
+on conflict (email) do update set password_hash=excluded.password_hash,role='admin',status='active';
+
 alter table operators enable row level security;
 alter table drivers enable row level security;
 alter table tricycles enable row level security;
@@ -183,6 +206,7 @@ alter table sms_logs enable row level security;
 alter table audit_logs enable row level security;
 alter table system_settings enable row level security;
 alter table fee_schedule enable row level security;
+alter table notifications enable row level security;
 
 insert into sms_templates (name,type,message,active)
 values
@@ -207,7 +231,12 @@ values
   ('auto_expiry_reminder','true','Send expiry reminders'),
   ('auto_payment_confirm','true','Send payment confirmation'),
   ('admin_email','admin@admin.com','Admin email'),
-  ('max_file_upload_mb','10','Maximum upload size')
+  ('max_file_upload_mb','10','Maximum upload size'),
+  ('gcash_enabled','true','Enable GCash payments'),
+  ('gcash_account_name','Naujan BPLD','GCash account name'),
+  ('gcash_mobile','09XXXXXXXXX','GCash mobile number'),
+  ('gcash_instructions','Send the permit fee to the displayed GCash account, then enter your GCash reference number.','GCash payment instructions'),
+  ('gcash_qr_url','','GCash QR code image URL or data URL')
 on conflict (setting_key) do update set value=excluded.value;
 
 insert into fee_schedule (fee_type,label,amount,effective_dt)

@@ -8,7 +8,7 @@ import {
   FaExclamationTriangle,
 } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
-import { apiGetStats } from '../api/client';
+import { apiGetNotifications, apiGetStats, apiMarkNotificationRead, type AdminNotification } from '../api/client';
 
 const navItems = [
   { to: '/admin/dashboard', icon: <FaTachometerAlt size={13} />, label: 'Dashboard' },
@@ -38,6 +38,7 @@ const AdminLayout = () => {
   const [notifOpen, setNotifOpen]       = useState(false);
   const [expiring, setExpiring]         = useState(0);
   const [expired,  setExpired]          = useState(0);
+  const [applicationNotifications, setApplicationNotifications] = useState<AdminNotification[]>([]);
   const { user, logout }                = useAuth();
   const navigate                        = useNavigate();
   const location                        = useLocation();
@@ -50,6 +51,9 @@ const AdminLayout = () => {
     apiGetStats()
       .then(s => { setExpiring(s.expiringSoon); setExpired(s.expired); })
       .catch(() => {});
+    apiGetNotifications()
+      .then(setApplicationNotifications)
+      .catch(() => setApplicationNotifications([]));
   }, []);
 
   useEffect(() => {
@@ -63,11 +67,26 @@ const AdminLayout = () => {
 
   const handleLogout = (): void => { logout(); navigate('/'); };
 
-  const notifications = [
-    { text: `${expiring} permit(s) expiring within 30 days`, time: 'Now', urgent: true },
-    { text: `${expired} permit(s) have expired — renewal required`, time: 'Now', urgent: true },
-    { text: '1 payment pending confirmation', time: '1 hr ago', urgent: false },
+  const notificationItems = [
+    { id: undefined, text: `${expiring} permit(s) expiring within 30 days`, time: 'Now', urgent: true },
+    { id: undefined, text: `${expired} permit(s) have expired — renewal required`, time: 'Now', urgent: true },
+    { id: undefined, text: '1 payment pending confirmation', time: '1 hr ago', urgent: false },
+    ...applicationNotifications.map(n => ({
+      id: n.id,
+      text: n.message,
+      time: new Date(n.created_at).toLocaleString('en-PH'),
+      urgent: n.read_at === null,
+    })),
   ];
+
+  const handleApplicationNotification = async (id?: number) => {
+    if (id) {
+      await apiMarkNotificationRead(id).catch(() => {});
+      setApplicationNotifications(current => current.map(n => n.id === id ? { ...n, read_at: new Date().toISOString() } : n));
+    }
+    navigate('/admin/permits');
+    setNotifOpen(false);
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f6f9]">
@@ -118,7 +137,7 @@ const AdminLayout = () => {
                   className="relative p-2 text-gray-300 hover:text-white hover:bg-[#243d60] rounded transition-all"
                 >
                   <FaBell size={15} />
-                  {(expiring + expired) > 0 && (
+                  {(expiring + expired + applicationNotifications.filter(n => n.read_at === null).length) > 0 && (
                     <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full" />
                   )}
                 </button>
@@ -128,12 +147,13 @@ const AdminLayout = () => {
                     <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-[#f4f6f9]">
                       <span className="font-bold text-[#1a2e4a] text-sm">Notifications</span>
                       <span className="text-xs bg-red-500 text-white px-2 py-0.5 rounded-full font-bold">
-                        {notifications.length}
+                        {notificationItems.length}
                       </span>
                     </div>
                     <div className="divide-y divide-gray-50 max-h-64 overflow-y-auto">
-                      {notifications.map((n, i) => (
-                        <div key={i} className={`flex gap-3 px-4 py-3 hover:bg-gray-50 cursor-pointer ${n.urgent ? 'bg-red-50/40' : ''}`}>
+                      {notificationItems.map((n, i) => (
+                        <div key={n.id ?? i} onClick={() => void handleApplicationNotification(n.id)}
+                          className={`flex gap-3 px-4 py-3 hover:bg-gray-50 cursor-pointer ${n.urgent ? 'bg-red-50/40' : ''}`}>
                           <FaExclamationTriangle className={`mt-0.5 flex-shrink-0 ${n.urgent ? 'text-amber-500' : 'text-gray-400'}`} size={12} />
                           <div>
                             <p className="text-xs font-medium text-gray-800 leading-snug">{n.text}</p>
@@ -165,7 +185,7 @@ const AdminLayout = () => {
                   </div>
                   <div className="hidden sm:block text-left">
                     <p className="text-white text-xs font-semibold leading-tight truncate max-w-[100px]">{user?.name}</p>
-                    <p className="text-gray-400 text-xs leading-tight capitalize">{user?.role === 'staff' ? 'BPLD Staff' : 'Administrator'}</p>
+                    <p className="text-gray-400 text-xs leading-tight capitalize">Administrator</p>
                   </div>
                   <FaCaretDown className="text-gray-400" size={10} />
                 </button>

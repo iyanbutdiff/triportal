@@ -6,18 +6,18 @@ import {
   type Payment, type Operator, type Permit,
 } from '../../api/client';
 
-type TabFilter = 'all'|'confirmed'|'pending'|'failed';
+type TabFilter = 'all'|'paid'|'verified'|'pending'|'failed';
 
 const methodStyle: Record<string,string> = {
   gcash:'bg-blue-100 text-blue-700', maya:'bg-green-100 text-green-700',
   cash:'bg-gray-100 text-gray-600',  bank:'bg-indigo-100 text-indigo-700',
 };
 const statusStyle: Record<string,string> = {
-  confirmed:'bg-green-100 text-green-700', pending:'bg-amber-100 text-amber-700', failed:'bg-red-100 text-red-600',
+  paid:'bg-green-100 text-green-700', verified:'bg-blue-100 text-blue-700', pending:'bg-amber-100 text-amber-700', failed:'bg-red-100 text-red-600',
 };
 
-const tabs: TabFilter[] = ['all','confirmed','pending','failed'];
-const initForm = { permit_id:0, operator_id:0, amount:850, method:'cash' as Payment['method'], ewallet_ref:'', status:'confirmed' as Payment['status'], payment_date:'', remarks:'' };
+const tabs: TabFilter[] = ['all','pending','paid','verified','failed'];
+const initForm = { permit_id:0, operator_id:0, amount:850, method:'cash' as Payment['method'], ewallet_ref:'', status:'paid' as Payment['status'], payment_date:'', remarks:'' };
 
 const Payments = () => {
   const [payments,  setPayments]  = useState<Payment[]>([]);
@@ -45,9 +45,9 @@ const Payments = () => {
   useEffect(() => { load(); }, []);
 
   const today     = new Date().toISOString().split('T')[0];
-  const todayPays = payments.filter(p => p.payment_date?.startsWith(today) && p.status === 'confirmed');
+  const todayPays = payments.filter(p => p.payment_date?.startsWith(today) && ['paid','verified'].includes(p.status));
   const todayTotal= todayPays.reduce((s,p) => s + Number(p.amount), 0);
-  const totalAmt  = payments.filter(p=>p.status==='confirmed').reduce((s,p)=>s+Number(p.amount),0);
+  const totalAmt  = payments.filter(p=>['paid','verified'].includes(p.status)).reduce((s,p)=>s+Number(p.amount),0);
 
   const filtered = payments
     .filter(p => activeTab === 'all' || p.status === activeTab)
@@ -89,13 +89,13 @@ const Payments = () => {
 
   const confirmOne = async (id: number) => {
     await apiConfirmPayment(id);
-    setPayments(prev => prev.map(p => p.id===id ? {...p,status:'confirmed'} : p));
+    setPayments(prev => prev.map(p => p.id===id ? {...p,status:'verified'} : p));
   };
 
   const confirmAll = async () => {
     const pending = payments.filter(p => p.status === 'pending');
     for (const p of pending) await apiConfirmPayment(p.id);
-    setPayments(prev => prev.map(p => p.status==='pending' ? {...p,status:'confirmed'} : p));
+    setPayments(prev => prev.map(p => p.status==='pending' ? {...p,status:'verified'} : p));
     setConfirmAllOpen(false);
   };
 
@@ -298,7 +298,7 @@ const Payments = () => {
                 <div>
                   <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Status</label>
                   <select className="input-field text-sm py-2 bg-white" value={form.status} onChange={e=>set('status',e.target.value)}>
-                    <option value="confirmed">Confirmed</option><option value="pending">Pending</option>
+                    <option value="paid">Paid</option><option value="verified">Verified</option><option value="pending">Pending</option>
                   </select>
                 </div>
               </div>
@@ -323,7 +323,7 @@ const Payments = () => {
           <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm p-7 text-center">
             <div className="text-4xl mb-3">✅</div>
             <h3 className="font-bold text-[#1a2e4a] text-lg mb-2">Confirm all {tabCount('pending')} pending payments?</h3>
-            <p className="text-gray-500 text-sm mb-6">All pending payments will be marked as confirmed and their permits updated to paid.</p>
+            <p className="text-gray-500 text-sm mb-6">All pending payments will be marked as verified and their permits updated to paid.</p>
             <div className="flex gap-3 justify-center">
               <button onClick={()=>setConfirmAllOpen(false)} className="btn-outline text-sm px-5 py-2">Cancel</button>
               <button onClick={confirmAll} className="btn-primary text-sm px-5 py-2">Confirm All</button>

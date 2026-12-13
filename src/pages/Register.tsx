@@ -8,6 +8,7 @@ interface FormData {
   address: string; phone: string; email: string; birthDate: string;
   referenceNo: string; // plate no for operator, license no for driver
   operatorEmail: string; licenseExpiry: string;
+  routing: string; bodyNo: string; make: string; model: string; year: string;
   password: string; confirmPassword: string; agree: boolean;
 }
 
@@ -47,6 +48,7 @@ const Register = () => {
     role: 'operator', firstName: '', lastName: '', middleName: '',
     address: '', phone: '', email: '', birthDate: '',
     referenceNo: '', operatorEmail: '', licenseExpiry: '',
+    routing: '', bodyNo: '', make: '', model: '', year: String(new Date().getFullYear()),
     password: '', confirmPassword: '', agree: false,
   });
   const [errors, setErrors]     = useState<Record<string, string>>({});
@@ -54,7 +56,7 @@ const Register = () => {
   const [showConf, setShowConf] = useState(false);
   const [loading, setLoading]   = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [refNumber] = useState(`APP-${Math.floor(10000 + Math.random() * 90000)}`);
+  const [refNumber, setRefNumber] = useState('');
 
   const set = (k: keyof FormData, v: string | boolean): void =>
     setForm(prev => ({ ...prev, [k]: v }));
@@ -68,6 +70,7 @@ const Register = () => {
     if (!form.email.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)) e.email = 'Invalid email';
     if (!form.birthDate)          e.birthDate   = 'Required';
     if (!form.referenceNo.trim()) e.referenceNo = form.role === 'operator' ? 'Plate number required' : 'License number required';
+    if (!form.routing.trim()) e.routing = 'Permit routing is required';
     if (form.role === 'driver' && !form.operatorEmail.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)) e.operatorEmail = 'Enter your linked operator’s registered email';
     if (form.role === 'driver' && !form.licenseExpiry) e.licenseExpiry = 'License expiry date is required';
     if (form.password.length < 8) e.password    = 'Min 8 characters';
@@ -97,11 +100,17 @@ const Register = () => {
           referenceNo: form.referenceNo,
           operatorEmail: form.operatorEmail,
           licenseExpiry: form.licenseExpiry,
+          routing: form.routing,
+          bodyNo: form.bodyNo,
+          make: form.make,
+          model: form.model,
+          year: form.year,
           password: form.password,
         }),
       });
-      const body = await res.json().catch(() => ({})) as { error?: string };
+      const body = await res.json().catch(() => ({})) as { error?: string; permit_id?: number };
       if (!res.ok) throw new Error(body.error || 'Registration failed');
+      setRefNumber(`APP-${body.permit_id ?? Math.floor(10000 + Math.random() * 90000)}`);
       setSubmitted(true);
     } catch (error) {
       setErrors({ _: error instanceof Error ? error.message : 'Registration failed' });
@@ -218,6 +227,27 @@ const Register = () => {
                 id="referenceNo" value={form.referenceNo}
                 onChange={v => set('referenceNo', v)} error={errors.referenceNo}
                 placeholder={form.role === 'operator' ? 'TRY-XXXX' : 'N01-XX-XXXXXX'} />
+
+              <Field label="Permit Routing / Route Area" id="routing" value={form.routing}
+                onChange={v => set('routing', v)} error={errors.routing}
+                placeholder="e.g. Poblacion - Bancuro route" />
+
+              {form.role === 'operator' && (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field label="Body Number" id="bodyNo" value={form.bodyNo}
+                      onChange={v => set('bodyNo', v)} placeholder="Optional" />
+                    <Field label="Tricycle Year" id="year" type="number" value={form.year}
+                      onChange={v => set('year', v)} placeholder={String(new Date().getFullYear())} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field label="Make" id="make" value={form.make}
+                      onChange={v => set('make', v)} placeholder="Optional" />
+                    <Field label="Model" id="model" value={form.model}
+                      onChange={v => set('model', v)} placeholder="Optional" />
+                  </div>
+                </>
+              )}
 
               {form.role === 'driver' && (
                 <>

@@ -158,7 +158,7 @@ const Landing = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
             {[
               { step: '01', icon: <FaShieldAlt size={28}/>, title: 'Register Account', desc: 'Create your account as a Tricycle Operator or Driver. Provide personal and vehicle information.' },
-              { step: '02', icon: <FaFileAlt size={28}/>,   title: 'Submit Application', desc: 'Fill out the permit application form online. The BPLD staff will review and process your application.' },
+              { step: '02', icon: <FaFileAlt size={28}/>,   title: 'Submit Application', desc: 'Fill out the permit application form online. The BPLD admin will review and process your application.' },
               { step: '03', icon: <FaCreditCard size={28}/>,title: 'Pay Permit Fees',   desc: 'Pay the required permit fees via GCash, Maya, cash at the counter, or bank transfer.' },
               { step: '04', icon: <FaTruck size={28}/>,     title: 'Receive Permit',    desc: 'Claim your permit at the BPLD office. Receive an SMS confirmation with your permit details.' },
             ].map(s => (

@@ -4,10 +4,10 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import {
-  apiGetStats, apiGetMonthlyPermits, apiGetRevenueByMethod,
+  apiGetStats, apiGetMonthlyPermits, apiGetRevenueByMethod, apiGetPermits,
   apiGetBarangayData, apiGetTopOperators,
   type SummaryStats, type MonthlyData, type MethodRevenue,
-  type BarangayBreakdown, type TopOperator,
+  type BarangayBreakdown, type TopOperator, type Permit,
 } from '../../api/client';
 
 type DateRange = 'last6'|'last12'|'ytd';
@@ -18,6 +18,7 @@ const Reports = () => {
   const [methods,    setMethods]    = useState<MethodRevenue[]>([]);
   const [barangay,   setBarangay]   = useState<BarangayBreakdown[]>([]);
   const [topOps,     setTopOps]     = useState<TopOperator[]>([]);
+  const [permits,    setPermits]    = useState<Permit[]>([]);
   const [loading,    setLoading]    = useState(true);
   const [error,      setError]      = useState('');
   const [dateRange,  setDateRange]  = useState<DateRange>('last6');
@@ -25,11 +26,11 @@ const Reports = () => {
   const load = async () => {
     setLoading(true);
     try {
-      const [s, m, me, b, t] = await Promise.all([
+      const [s, m, me, b, t, p] = await Promise.all([
         apiGetStats(), apiGetMonthlyPermits(), apiGetRevenueByMethod(),
-        apiGetBarangayData(), apiGetTopOperators(),
+        apiGetBarangayData(), apiGetTopOperators(), apiGetPermits(),
       ]);
-      setStats(s); setMonthly(m); setMethods(me); setBarangay(b); setTopOps(t);
+      setStats(s); setMonthly(m); setMethods(me); setBarangay(b); setTopOps(t); setPermits(p);
     } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Error'); }
     finally { setLoading(false); }
   };
@@ -42,6 +43,9 @@ const Reports = () => {
       ['Active Permits', stats?.activePermits ?? 0],
       ['Expiring Soon', stats?.expiringSoon ?? 0],
       ['Expired', stats?.expired ?? 0],
+      [],
+      ['Permit No.', 'Operator', 'Routing', 'Status', 'Fee'],
+      ...permits.map(p => [p.permit_no, p.operator_name ?? '', p.routing, p.status, Number(p.fee)]),
     ];
     const worksheet = XLSX.utils.aoa_to_sheet(rows);
     const workbook = XLSX.utils.book_new();
@@ -56,6 +60,9 @@ const Reports = () => {
       ['Active Permits', stats?.activePermits ?? 0],
       ['Expiring Soon', stats?.expiringSoon ?? 0],
       ['Expired', stats?.expired ?? 0],
+      [],
+      ['Permit No.', 'Operator', 'Routing', 'Status', 'Fee'],
+      ...permits.map(p => [p.permit_no, p.operator_name ?? '', p.routing, p.status, Number(p.fee)]),
     ];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'BPLD Summary');
@@ -76,6 +83,9 @@ const Reports = () => {
         ['Active Permits', String(stats?.activePermits ?? 0)],
         ['Expiring Soon', String(stats?.expiringSoon ?? 0)],
         ['Expired', String(stats?.expired ?? 0)],
+        [],
+        ['Permit No.', 'Operator', 'Routing', 'Status', 'Fee'],
+        ...permits.map(p => [p.permit_no, p.operator_name ?? '', p.routing, p.status, `PHP ${Number(p.fee).toLocaleString()}`]),
       ],
     });
     doc.save(`triportal-report-${new Date().toISOString().slice(0,10)}.pdf`);
@@ -209,7 +219,7 @@ const Reports = () => {
             })}
           </div>
           <div className="mt-5 pt-4 border-t border-gray-100">
-            <p className="text-xs text-gray-500">Total confirmed revenue</p>
+            <p className="text-xs text-gray-500">Total paid / verified revenue</p>
             <p className="text-xl font-extrabold text-[#1a2e4a]">₱{totalRev.toLocaleString()}</p>
           </div>
         </div>

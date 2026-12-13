@@ -85,8 +85,10 @@ export interface Permit {
   id: number;
   permit_no: string;
   operator_id: number;
-  tricycle_id: number;
+  tricycle_id: number | null;
+  driver_id?: number | null;
   type: 'new' | 'renewal';
+  routing: string;
   issued_date: string;
   expiry_date: string;
   status: 'active' | 'expiring_soon' | 'expired' | 'pending';
@@ -109,15 +111,35 @@ export interface Payment {
   or_number: string | null;
   permit_id: number;
   operator_id: number;
+  driver_id?: number | null;
   amount: number;
   method: 'gcash' | 'maya' | 'cash' | 'bank';
   ewallet_ref: string | null;
   bank_ref: string | null;
-  status: 'confirmed' | 'pending' | 'failed';
+  status: 'pending' | 'paid' | 'failed' | 'verified';
   payment_date: string;
   remarks: string | null;
   permit_no?: string;
   operator_name?: string;
+}
+
+export interface GCashMethod {
+  enabled: boolean;
+  accountName: string;
+  mobile: string;
+  instructions: string;
+  qrUrl: string;
+}
+
+export interface AdminNotification {
+  id: number;
+  title: string;
+  message: string;
+  type: string;
+  permit_id: number | null;
+  permit_no?: string;
+  read_at: string | null;
+  created_at: string;
 }
 
 export interface SmsLog {
@@ -225,6 +247,12 @@ export const apiGetPayments     = ()                      => get<Payment[]>('/pa
 export const apiCreatePayment   = (b: Partial<Payment>)  => post<Payment>('/payments', b);
 export const apiConfirmPayment  = (id: number)           => patch<{ success: boolean }>(`/payments/${id}/confirm`);
 export const apiDeletePayment   = (id: number)           => del<{ success: boolean }>(`/payments/${id}`);
+
+export const apiGetPaymentMethod = () => get<GCashMethod>('/payment-methods/gcash');
+
+// Notifications
+export const apiGetNotifications = () => get<AdminNotification[]>('/notifications');
+export const apiMarkNotificationRead = (id: number) => patch<{ success: boolean }>(`/notifications/${id}/read`);
 
 // SMS
 export const apiGetSmsLogs  = ()                    => get<SmsLog[]>('/sms');

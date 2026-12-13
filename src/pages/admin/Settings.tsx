@@ -3,7 +3,7 @@ import { FaSave, FaUser, FaLock, FaCog, FaSms, FaHistory, FaShieldAlt, FaCamera,
 import { useAuth } from '../../context/AuthContext';
 import { apiGetSettings, apiSaveSettings, apiGetFees, apiSaveFees, apiGetAuditLogs, type AuditLog, type FeeScheduleRow } from '../../api/client';
 
-type Tab = 'profile'|'security'|'system'|'sms'|'audit';
+type Tab = 'profile'|'security'|'system'|'gcash'|'sms'|'audit';
 
 interface LabelInputProps {
   label: string;
@@ -83,6 +83,16 @@ const Settings = () => {
   /* Fees — loaded from DB */
   const [fees, setFees] = useState({ operator_permit:850, driver_permit:450, penalty:200, sticker:50 });
 
+  /* GCash */
+  const [gcash, setGcash] = useState({
+    gcash_enabled:'true',
+    gcash_account_name:'Naujan BPLD',
+    gcash_mobile:'09XXXXXXXXX',
+    gcash_instructions:'Send the permit fee to the displayed GCash account, then enter your GCash reference number.',
+    gcash_qr_url:'',
+  });
+  const [qrError, setQrError] = useState('');
+
   /* SMS */
   const [smsConf, setSmsConf] = useState({
     sms_provider:'Semaphore', sms_api_key:'', sms_sender_name:'NAUJAN-BPLD',
@@ -104,6 +114,7 @@ const Settings = () => {
         const s = await apiGetSettings();
         setSys(prev => ({ ...prev, ...s }));
         setSmsConf(prev => ({ ...prev, ...s }));
+        setGcash(prev => ({ ...prev, ...s }));
       } catch { /* use defaults */ }
       finally { setLoading(false); }
     };
@@ -125,9 +136,26 @@ const Settings = () => {
 
   const saveSettings = async () => {
     try {
-      await apiSaveSettings({ ...sys, ...smsConf });
+      await apiSaveSettings({ ...sys, ...smsConf, ...gcash });
       triggerSave('System settings');
     } catch { triggerSave('Settings'); }
+  };
+
+  const handleQrFile = (file?: File) => {
+    setQrError('');
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setQrError('Choose a valid image file.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setQrError('QR image must be 2 MB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setGcash(prev => ({ ...prev, gcash_qr_url: String(reader.result) }));
+    reader.onerror = () => setQrError('Could not read the QR image.');
+    reader.readAsDataURL(file);
   };
 
   const saveFees = async () => {
@@ -147,6 +175,7 @@ const Settings = () => {
     { id:'profile'  as Tab, label:'My Profile',  icon:<FaUser size={13}/> },
     { id:'security' as Tab, label:'Security',    icon:<FaLock size={13}/> },
     { id:'system'   as Tab, label:'System',      icon:<FaCog  size={13}/> },
+    { id:'gcash'    as Tab, label:'GCash Payment', icon:<FaCamera size={13}/> },
     { id:'sms'      as Tab, label:'SMS / API',   icon:<FaSms  size={13}/> },
     { id:'audit'    as Tab, label:'Audit Log',   icon:<FaHistory size={13}/> },
   ];
@@ -305,6 +334,40 @@ const Settings = () => {
               <ToggleRow label="Require Admin Approval"  sub="New accounts must be approved before access."  on={sys.require_approval==='true'}   onChange={()=>setSys(p=>({...p,require_approval:p.require_approval==='true'?'false':'true'}))}/>
             </div>
             <button onClick={saveSettings} className="btn-primary text-sm px-6 py-2.5"><FaSave size={12}/> Save System Settings</button>
+          </>)}
+
+          {/* SMS / API */}
+          {activeTab==='gcash'&&(<>
+            <div>
+              <h3 className="font-bold text-[#1a2e4a] text-sm mb-4">GCash Payment Method</h3>
+              <ToggleRow label="Enable GCash" sub="Allow operators and drivers to submit GCash payment references."
+                on={gcash.gcash_enabled==='true'} onChange={()=>setGcash(p=>({...p,gcash_enabled:p.gcash_enabled==='true'?'false':'true'}))}/>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <LabelInput label="GCash Account Name" value={gcash.gcash_account_name}
+                onChange={v=>setGcash(p=>({...p,gcash_account_name:v}))}/>
+              <LabelInput label="GCash Mobile Number" value={gcash.gcash_mobile}
+                onChange={v=>setGcash(p=>({...p,gcash_mobile:v}))} placeholder="09XXXXXXXXX"/>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Payment Instructions</label>
+              <textarea className="input-field text-sm py-2 resize-none" rows={3}
+                value={gcash.gcash_instructions}
+                onChange={e=>setGcash(p=>({...p,gcash_instructions:e.target.value}))}/>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">GCash QR Code</label>
+              <input type="file" accept="image/*" className="input-field text-sm py-2"
+                onChange={e=>handleQrFile(e.target.files?.[0])}/>
+              {qrError&&<p className="mt-1 text-xs text-red-500">{qrError}</p>}
+              {gcash.gcash_qr_url&&(
+                <img src={gcash.gcash_qr_url} alt="GCash QR preview"
+                  className="mt-3 max-h-56 rounded-lg border border-gray-200 object-contain"/>
+              )}
+              <LabelInput label="QR Image URL (optional)" value={gcash.gcash_qr_url}
+                onChange={v=>setGcash(p=>({...p,gcash_qr_url:v}))} placeholder="https://..."/>
+            </div>
+            <button onClick={saveSettings} className="btn-primary text-sm px-6 py-2.5"><FaSave size={12}/> Save GCash Settings</button>
           </>)}
 
           {/* SMS / API */}

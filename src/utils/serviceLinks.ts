@@ -3,7 +3,7 @@ import { getRoleHomePath, type UserRole } from '../context/AuthContext';
 export type ServiceKey = 'application' | 'renewal' | 'payment' | 'sms';
 
 export const getServicePath = (role: UserRole, service: ServiceKey): string => {
-  if (role === 'admin' || role === 'staff') return getRoleHomePath(role);
+  if (role === 'admin') return getRoleHomePath(role);
 
   const section = role === 'operator'
     ? {

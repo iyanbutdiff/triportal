@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState } from 'react';
 
-export type UserRole = 'admin' | 'staff' | 'operator' | 'driver';
+export type UserRole = 'admin' | 'operator' | 'driver';
 
 export interface User {
   id: number | string;
@@ -12,7 +12,7 @@ export interface User {
 }
 
 export const getRoleHomePath = (role: UserRole): string => {
-  if (role === 'admin' || role === 'staff') return '/admin/dashboard';
+  if (role === 'admin') return '/admin/dashboard';
   return `/${role}/dashboard`;
 };
 
@@ -95,7 +95,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       completeGoogleLogin,
       logout,
       isAuthenticated: !!user,
-      isAdmin: user?.role === 'admin' || user?.role === 'staff',
+      isAdmin: user?.role === 'admin',
     }}>
       {children}
     </AuthContext.Provider>

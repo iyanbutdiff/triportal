@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { FaEye, FaFileAlt, FaMoneyBillWave, FaPrint, FaSignOutAlt, FaTruck, FaUsers } from 'react-icons/fa';
 import {
   apiCreatePayment,
+  apiGetPaymentMethod,
   apiCreateTricycle,
   apiGetDrivers,
   apiGetOperators,
@@ -13,6 +14,7 @@ import {
   type Driver,
   type Operator,
   type Payment,
+  type GCashMethod,
   type Permit,
   type SmsLog,
   type Tricycle,
@@ -37,6 +39,7 @@ const AccountDashboard = () => {
   const [tricycles, setTricycles] = useState<Tricycle[]>([]);
   const [permits, setPermits] = useState<Permit[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [gcashMethod, setGcashMethod] = useState<GCashMethod | null>(null);
   const [smsLogs, setSmsLogs] = useState<SmsLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -44,6 +47,8 @@ const AccountDashboard = () => {
   const [viewingPermit, setViewingPermit] = useState<Permit | null>(null);
   const [printingPermit, setPrintingPermit] = useState<Permit | null>(null);
   const [notice, setNotice] = useState('');
+  const [paymentPermit, setPaymentPermit] = useState<Permit | null>(null);
+  const [gcashReference, setGcashReference] = useState('');
   const [savingTricycle, setSavingTricycle] = useState(false);
   const [tricycleForm, setTricycleForm] = useState({
     plate_no: '',
@@ -69,12 +74,13 @@ const AccountDashboard = () => {
         setPayments(paymentRows);
         setSmsLogs(smsRows);
       } else {
-        const [driverRows, units, permitRows] = await Promise.all([
-          apiGetDrivers(), apiGetTricycles(), apiGetPermits(),
+        const [driverRows, units, permitRows, paymentRows] = await Promise.all([
+          apiGetDrivers(), apiGetTricycles(), apiGetPermits(), apiGetPayments(),
         ]);
         setDriver(driverRows[0] ?? null);
         setTricycles(units);
         setPermits(permitRows);
+        setPayments(paymentRows);
       }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load your account data.');
@@ -86,27 +92,44 @@ const AccountDashboard = () => {
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
+    apiGetPaymentMethod().then(setGcashMethod).catch(() => setGcashMethod(null));
+  }, []);
+
+  useEffect(() => {
     if (loading || !location.hash) return;
     const section = document.getElementById(location.hash.slice(1));
     section?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [loading, location.hash]);
 
-  const requestPayment = async (permit: Permit) => {
+  const requestPayment = (permit: Permit) => {
+    setPaymentPermit(permit);
+    setGcashReference('');
+    setError('');
+  };
+
+  const submitGcashPayment = async () => {
+    if (!paymentPermit) return;
     if (!user?.operator_id) {
       setError('Your account is not linked to an operator record. Contact BPLD.');
       return;
     }
-    setPaying(permit.id);
+    if (!gcashReference.trim()) {
+      setError('Enter your GCash reference number.');
+      return;
+    }
+    setPaying(paymentPermit.id);
     setError('');
     try {
       await apiCreatePayment({
-        permit_id: permit.id,
+        permit_id: paymentPermit.id,
         operator_id: Number(user.operator_id),
-        amount: Number(permit.fee),
+        amount: Number(paymentPermit.fee),
         method: 'gcash',
+        ewallet_ref: gcashReference.trim(),
         status: 'pending',
       });
       setNotice('Payment request recorded as pending. Complete payment through the configured provider, then wait for confirmation.');
+      setPaymentPermit(null);
       await load();
     } catch (paymentError) {
       setError(paymentError instanceof Error ? paymentError.message : 'Payment request failed.');
@@ -284,7 +307,7 @@ const AccountDashboard = () => {
                       {permits.map(permit => (
                         <tr key={permit.id}>
                           <td className="px-5 py-3 font-medium">{permit.permit_no}</td>
-                          <td className="px-5 py-3">{permit.plate_no || `Unit ${permit.tricycle_id}`}</td>
+                          <td className="px-5 py-3">{permit.plate_no || (permit.tricycle_id ? `Unit ${permit.tricycle_id}` : 'Driver permit')}</td>
                           <td className="px-5 py-3">{permit.expiry_date}</td>
                           <td className="px-5 py-3"><span className={`rounded-full px-2.5 py-1 text-xs capitalize ${statusClass[permit.status] || statusClass.pending}`}>{permit.status.replace('_', ' ')}</span></td>
                           <td className="px-5 py-3">₱{Number(permit.fee).toLocaleString()}</td>
@@ -294,8 +317,8 @@ const AccountDashboard = () => {
                                 className="rounded border border-gray-200 p-2 text-[#1a2e4a] hover:bg-gray-50"><FaEye /></button>
                               <button type="button" onClick={() => setPrintingPermit(permit)} aria-label={`Print permit ${permit.permit_no}`}
                                 className="rounded border border-gray-200 p-2 text-[#1a2e4a] hover:bg-gray-50"><FaPrint /></button>
-                              {isOperator && permit.payment_status !== 'paid' && <button disabled={paying === permit.id} onClick={() => void requestPayment(permit)} className="rounded bg-[#1a2e4a] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
-                                {paying === permit.id ? 'Submitting…' : 'Request payment'}
+                              {permit.payment_status !== 'paid' && <button disabled={paying === permit.id} onClick={() => requestPayment(permit)} className="rounded bg-[#1a2e4a] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+                                {paying === permit.id ? 'Submitting…' : 'Pay with GCash'}
                               </button>}
                             </div>
                           </td>
@@ -307,8 +330,7 @@ const AccountDashboard = () => {
               )}
             </section>
 
-            {isOperator && (
-              <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <section className={`grid grid-cols-1 ${isOperator ? 'lg:grid-cols-2' : ''} gap-5`}>
                 <div id="account-payments" className="bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden">
                   <div className="px-5 py-4 border-b border-gray-100"><h2 className="font-bold text-[#1a2e4a]">My Payment History</h2></div>
                   {visiblePayments.length ? visiblePayments.map(payment => (
@@ -317,19 +339,64 @@ const AccountDashboard = () => {
                     </div>
                   )) : <p className="p-5 text-sm text-gray-500">No payment records yet.</p>}
                 </div>
-                <div id="account-sms" className="bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden">
+                {isOperator && <div id="account-sms" className="bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden">
                   <div className="px-5 py-4 border-b border-gray-100"><h2 className="font-bold text-[#1a2e4a]">My SMS History</h2></div>
                   {smsLogs.length ? smsLogs.slice(0, 6).map(log => (
                     <div key={log.id} className="px-5 py-3 border-b border-gray-50 text-sm">
                       <p className="font-medium">{log.type.replace(/_/g, ' ')}</p><p className="text-xs text-gray-500">{log.created_at} · {log.status}</p>
                     </div>
                   )) : <p className="p-5 text-sm text-gray-500">No SMS reminders yet.</p>}
-                </div>
+                </div>}
               </section>
-            )}
           </>
         )}
       </main>
+
+      {paymentPermit && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 px-4 py-6" role="dialog" aria-modal="true" aria-labelledby="gcash-payment-title">
+          <div className="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between bg-[#1a2e4a] px-5 py-4 text-white">
+              <h2 id="gcash-payment-title" className="font-bold">Pay Permit with GCash</h2>
+              <button type="button" onClick={() => setPaymentPermit(null)} className="text-white/70 hover:text-white">Close</button>
+            </div>
+            <div className="space-y-4 p-5 text-sm">
+              {!gcashMethod?.enabled ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-800">
+                  GCash payments are currently unavailable. Please contact BPLD.
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-lg bg-[#f4f6f9] p-4">
+                    <p className="font-semibold text-[#1a2e4a]">{gcashMethod.accountName}</p>
+                    <p className="mt-1 text-gray-600">{gcashMethod.mobile}</p>
+                    <p className="mt-2 text-xs text-gray-500">{gcashMethod.instructions}</p>
+                  </div>
+                  {gcashMethod.qrUrl && (
+                    <img src={gcashMethod.qrUrl} alt="GCash QR code" className="mx-auto max-h-64 rounded-lg border border-gray-200 object-contain" />
+                  )}
+                  <div className="flex justify-between rounded-lg border border-gray-200 p-3">
+                    <span className="text-gray-500">Permit fee</span>
+                    <strong className="text-[#1a2e4a]">₱{Number(paymentPermit.fee).toLocaleString()}</strong>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-600">GCash Reference Number</label>
+                    <input
+                      className="input-field"
+                      value={gcashReference}
+                      onChange={event => setGcashReference(event.target.value)}
+                      placeholder="Enter the reference shown by GCash"
+                    />
+                  </div>
+                  <button type="button" disabled={paying === paymentPermit.id} onClick={() => void submitGcashPayment()}
+                    className="btn-primary w-full justify-center disabled:opacity-50">
+                    {paying === paymentPermit.id ? 'Submitting…' : 'Submit Payment Reference'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {viewingPermit && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 px-4 py-6" role="dialog" aria-modal="true" aria-labelledby="account-permit-title">
@@ -349,6 +416,7 @@ const AccountDashboard = () => {
                 { label: 'Operator', value: viewingPermit.operator_name || operator?.first_name && `${operator.first_name} ${operator.last_name}` || driver?.operator_name || '—' },
                 { label: 'Tricycle', value: viewingPermit.plate_no || `Unit ${viewingPermit.tricycle_id}` },
                 { label: 'Type', value: viewingPermit.type },
+                { label: 'Routing', value: viewingPermit.routing },
                 { label: 'Issued', value: new Date(`${viewingPermit.issued_date}T00:00:00`).toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' }) },
                 { label: 'Expires', value: new Date(`${viewingPermit.expiry_date}T00:00:00`).toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' }) },
                 { label: 'Fee', value: `₱${Number(viewingPermit.fee).toLocaleString()}` },
@@ -388,6 +456,7 @@ const AccountDashboard = () => {
                   { label: 'Permit No.', value: printingPermit.permit_no },
                   { label: 'Operator', value: printingPermit.operator_name || operator?.first_name && `${operator.first_name} ${operator.last_name}` || driver?.operator_name || '—' },
                   { label: 'Plate No.', value: printingPermit.plate_no || `Unit ${printingPermit.tricycle_id}` },
+                  { label: 'Routing', value: printingPermit.routing },
                   { label: 'Date Issued', value: new Date(`${printingPermit.issued_date}T00:00:00`).toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' }) },
                   { label: 'Valid Until', value: new Date(`${printingPermit.expiry_date}T00:00:00`).toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' }) },
                   { label: 'Status', value: printingPermit.status.replace('_', ' ') },

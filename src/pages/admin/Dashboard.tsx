@@ -284,7 +284,7 @@ const Dashboard = () => {
                 <div className="flex items-center justify-between mt-1">
                   <span className="text-sm font-extrabold text-[#1a2e4a]">₱{pay.amount.toLocaleString()}</span>
                   <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                    pay.status === 'confirmed' ? 'bg-green-100 text-green-700' :
+                    ['paid','verified'].includes(pay.status) ? 'bg-green-100 text-green-700' :
                     pay.status === 'pending'   ? 'bg-amber-100 text-amber-700' :
                     'bg-red-100 text-red-600'
                   }`}>{pay.status}</span>
